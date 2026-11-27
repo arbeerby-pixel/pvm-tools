@@ -237,10 +237,9 @@ public class PvmToolsPlugin extends Plugin
 	private static final int REDRAW_CHAT_BUTTONS_SCRIPT = 178;
 	private static final int CHATBOX_INIT_SCRIPT = 925;
 	private static final String[] UPDATE_SCROLL_NOTES = {
-		"Screen warnings now flash a red border at the edge, so you can always see the game.",
-		"Sanguinesti casts now count two blood runes per charge used. Refilling the staff no longer adds a second supply cost.",
-		"Supply costs are fixed for Tumeken's shadow, Warped sceptre and Trident casts.",
-		"Granite cannonballs are now priced as granite instead of steel.",
+		"Loot that goes into an open looting bag, herb sack, gem bag or seed box is counted again.",
+		"Screen warnings flash a red border at the edge, so you can always see the game.",
+		"Sanguinesti casts count two blood runes per charge, and granite cannonballs are priced as granite.",
 		"Superior Slayer alerts no longer suggest a prayer, and loot click-through is always off in the Wilderness and on PvP worlds.",
 		"Fewer settings: Automatic chat tabs always use every tracker, and Drop timer minimum 0 shows every drop.",
 		"Chat tabs no longer flicker when you hover them.",
@@ -5693,7 +5692,7 @@ public class PvmToolsPlugin extends Plugin
 			return;
 		}
 
-		pendingPickup.markRemoved(countedQuantity);
+		pendingPickup.markRemoved(countedQuantity, client.getTickCount());
 		confirmPendingGroundPickup(pendingPickup);
 
 	}
@@ -5720,6 +5719,68 @@ public class PvmToolsPlugin extends Plugin
 			return;
 		}
 
+		recordConfirmedGroundPickup(pendingPickup, trackedQuantity, confirmed);
+	}
+
+	// An open looting bag, herb sack, gem bag or seed box takes the item before it
+	// reaches the inventory, so there is never an inventory gain to wait for.
+	private void confirmOpenContainerPickups()
+	{
+		int tickCount = client.getTickCount();
+		Set<Integer> inventoryItemIds = null;
+		for (PendingGroundItemPickup pendingPickup : new ArrayList<>(pendingGroundItemPickups))
+		{
+			if (pendingPickup.getRemovedQuantity() <= 0 || tickCount - pendingPickup.getRemovedTick() < 1)
+			{
+				continue;
+			}
+
+			GroundItemKey key = pendingPickup.getKey();
+			Integer trackedQuantity = npcDropQuantities.get(key);
+			if (trackedQuantity == null || trackedQuantity <= 0)
+			{
+				continue;
+			}
+
+			if (inventoryItemIds == null)
+			{
+				inventoryItemIds = new HashSet<>();
+				ItemContainer inventory = client.getItemContainer(InventoryID.INVENTORY);
+				if (inventory != null)
+				{
+					for (Item item : inventory.getItems())
+					{
+						inventoryItemIds.add(item.getId());
+					}
+				}
+			}
+
+			String itemName = itemManager.getItemComposition(key.itemId).getName();
+			if (canOpenContainerCollect(inventoryItemIds, itemName))
+			{
+				recordConfirmedGroundPickup(pendingPickup, trackedQuantity,
+					Math.min(pendingPickup.getRemovedQuantity(), trackedQuantity));
+			}
+		}
+	}
+
+	static boolean canOpenContainerCollect(Set<Integer> inventoryItemIds, String itemName)
+	{
+		if (inventoryItemIds.contains(ItemID.LOOTING_BAG_22586))
+		{
+			return true;
+		}
+
+		String name = itemName == null ? "" : itemName.toLowerCase(Locale.ENGLISH);
+		return (name.startsWith("grimy ") && (inventoryItemIds.contains(ItemID.OPEN_HERB_SACK)
+				|| inventoryItemIds.contains(ItemID.OPEN_SILKLINED_HERB_SACK)))
+			|| (name.startsWith("uncut ") && inventoryItemIds.contains(ItemID.OPEN_GEM_BAG))
+			|| ((name.endsWith(" seed") || name.endsWith(" spore")) && inventoryItemIds.contains(ItemID.OPEN_SEED_BOX));
+	}
+
+	private void recordConfirmedGroundPickup(PendingGroundItemPickup pendingPickup, int trackedQuantity, int confirmed)
+	{
+		GroundItemKey key = pendingPickup.getKey();
 		long value = getLootItemValue(key.itemId, confirmed);
 		boolean removedDrop = trackedQuantity <= confirmed;
 		recordPickedUpNpcLoot(key.itemId, confirmed, value, npcDropSources.get(key));
@@ -6192,6 +6253,7 @@ public class PvmToolsPlugin extends Plugin
 	{
 		int tickCount = client.getTickCount();
 		recentNpcDeaths.removeIf(npcDeath -> tickCount - npcDeath.getTick() > NPC_DROP_TICK_WINDOW);
+		confirmOpenContainerPickups();
 		pendingGroundItemPickups.removeIf(pendingPickup -> tickCount - pendingPickup.getTick() > PENDING_PICKUP_TICK_WINDOW);
 		pendingNpcLootSources.removeIf(pending -> tickCount - pending.getTick() > PENDING_SERVER_LOOT_TICK_WINDOW);
 		pendingDirectCurrencyGains.removeIf(gain -> tickCount - gain.getTick() > DIRECT_CURRENCY_LOOT_TICK_WINDOW);
@@ -8004,6 +8066,7 @@ public class PvmToolsPlugin extends Plugin
 		private final int tick;
 		private final int quantity;
 		private int removedQuantity;
+		private int removedTick;
 
 		private PendingGroundItemPickup(GroundItemKey key, int tick, int quantity)
 		{
@@ -8023,9 +8086,15 @@ public class PvmToolsPlugin extends Plugin
 			return tick;
 		}
 
-		private void markRemoved(int quantity)
+		private void markRemoved(int quantity, int tick)
 		{
 			removedQuantity = Math.min(this.quantity, removedQuantity + Math.max(0, quantity));
+			removedTick = tick;
+		}
+
+		private int getRemovedTick()
+		{
+			return removedTick;
 		}
 
 		private int getRemovedQuantity()
