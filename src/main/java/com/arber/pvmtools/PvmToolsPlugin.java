@@ -238,6 +238,7 @@ public class PvmToolsPlugin extends Plugin
 	private static final int CHATBOX_INIT_SCRIPT = 925;
 	private static final String[] UPDATE_SCROLL_NOTES = {
 		"Loot that goes into an open looting bag, herb sack, gem bag or seed box is counted again.",
+		"Barrage and burst tasks: loot goes to the monster you killed, not to Death Spawns.",
 		"Screen warnings flash a red border at the edge, so you can always see the game.",
 		"Sanguinesti casts count two blood runes per charge, and granite cannonballs are priced as granite.",
 		"Superior Slayer alerts no longer suggest a prayer, and loot click-through is always off in the Wilderness and on PvP worlds.",
@@ -1217,16 +1218,33 @@ public class PvmToolsPlugin extends Plugin
 		// Only the NPC the player is actively attacking can claim a ground drop.
 		// A nearby minion (for example Zulrah's snakeling) may be attacking the
 		// player at the same time, but it cannot be the source of the boss loot.
-		if (localPlayer != null && localPlayer.getInteracting() == npc)
+		String npcName = Text.removeTags(npc.getName() == null ? "Unknown" : npc.getName());
+		if (localPlayer != null && canClaimGroundLoot(
+			npcName,
+			localPlayer.getInteracting() == npc,
+			npc.getInteracting() == localPlayer,
+			isCurrentTaskTarget(npcName) || npcName.equalsIgnoreCase(activeCombatLootSourceName)))
 		{
 			markCombatActivity();
 			setActiveCombatLootSource(npc);
 			getOrCreateNpcLootSource(
 				npc.getWorldLocation(),
 				client.getTickCount(),
-				Text.removeTags(npc.getName() == null ? "Unknown" : npc.getName()),
+				npcName,
 				npc.getCombatLevel(), false);
 		}
+	}
+
+	// Multi-target spells kill monsters the player is not targeting, so a monster of
+	// the kind being fought that was attacking the player counts as well. Death
+	// Spawns drop nothing and die on top of the Nechryael loot.
+	static boolean canClaimGroundLoot(String npcName, boolean playerTargetsNpc, boolean npcTargetsPlayer, boolean sameKindAsFight)
+	{
+		if ("death spawn".equalsIgnoreCase(npcName.trim()))
+		{
+			return false;
+		}
+		return playerTargetsNpc || (npcTargetsPlayer && sameKindAsFight);
 	}
 
 	@Subscribe
