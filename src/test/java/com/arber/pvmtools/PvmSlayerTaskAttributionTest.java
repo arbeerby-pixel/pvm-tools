@@ -28,6 +28,53 @@ public class PvmSlayerTaskAttributionTest
 	}
 
 	@Test
+	public void slayerBossesCountForTheirTaskWithoutRuneliteListingThem()
+	{
+		Set<String> noTargets = Collections.emptySet();
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Cerberus", "Hellhounds", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Kraken", "Cave kraken", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Enormous Tentacle", "Cave kraken", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Vorkath", "Blue dragons", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Abyssal Sire", "Abyssal demons", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Dusk", "Gargoyles", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("K'ril Tsutsaroth", "Greater demons", noTargets));
+	}
+
+	@Test
+	public void bothRoyalTitansCountForEitherGiantTask()
+	{
+		Set<String> runeliteTargets = Set.of("branda the fire queen");
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Branda the Fire Queen", "Fire giants", runeliteTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Eldric the Ice King", "Fire giants", runeliteTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Branda the Fire Queen", "Ice giants", Collections.emptySet()));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Eldric the Ice King", "Ice giants", Collections.emptySet()));
+	}
+
+	@Test
+	public void slayerBossesDoNotCountForOtherTasks()
+	{
+		Set<String> noTargets = Collections.emptySet();
+		assertFalse(PvmToolsPlugin.isSlayerTaskTarget("Cerberus", "Cave kraken", noTargets));
+		assertFalse(PvmToolsPlugin.isSlayerTaskTarget("Kraken", "Hellhounds", noTargets));
+		assertFalse(PvmToolsPlugin.isSlayerTaskTarget("Vorkath", "Black dragons", noTargets));
+		assertFalse(PvmToolsPlugin.isSlayerTaskTarget("Eldric the Ice King", "Hill giants", noTargets));
+	}
+
+	@Test
+	public void bossTasksMatchTheBossDespiteTheArticleInTheTaskName()
+	{
+		Set<String> noTargets = Collections.emptySet();
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Giant Mole", "The Giant Mole", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Abyssal Sire", "The Abyssal Sire", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Phantom Muspah", "The Phantom Muspah", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Kraken", "The Cave Kraken Boss", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Dusk", "The Grotesque Guardians", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Dagannoth Rex", "Dagannoth Kings", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Cerberus", "Cerberus", noTargets));
+		assertFalse(PvmToolsPlugin.isSlayerTaskTarget("Giant rat", "The Giant Mole", noTargets));
+	}
+
+	@Test
 	public void missingSourceOrTaskCountsForNothing()
 	{
 		Set<String> targets = Set.of("greater demon");

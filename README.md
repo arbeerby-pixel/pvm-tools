@@ -56,7 +56,7 @@ PvM Toolkit turns combat drops and supplies into a clear answer to one question:
 - Combat and Slayer trackers record XP gained after tracking starts, never the account's existing total XP.
 - Tracker values persist by default until the user resets them; chat-tab trackers appear after their first activity.
 - Slayer task timing pauses outside active play, and short same-day interruptions for the same task remain one task record.
-- The Current Slayer Task card counts loot, supplies and combat XP only from your task monsters, which RuneLite's Slayer plugin identifies. Other kills still count in the period totals.
+- The Current Slayer Task card counts loot, supplies and combat XP only from your task monsters, which RuneLite's Slayer plugin identifies. Slayer bosses count for their task too, such as Cerberus on hellhounds, the Kraken on cave kraken, Vorkath on blue dragons and both Royal Titans on fire or ice giants. Other kills still count in the period totals.
 - Screen warnings stop as soon as their cause is resolved; prayer remains eligible outside combat and cannon pickup suppresses false reload warnings.
 - PvM Toolkit does not modify another plugin's saved settings or globally rewrite Ground Items configuration.
 

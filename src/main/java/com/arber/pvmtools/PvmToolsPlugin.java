@@ -239,14 +239,14 @@ public class PvmToolsPlugin extends Plugin
 	private static final int REDRAW_CHAT_BUTTONS_SCRIPT = 178;
 	private static final int CHATBOX_INIT_SCRIPT = 925;
 	private static final String[] UPDATE_SCROLL_NOTES = {
+		"Slayer bosses count on your task: Cerberus, Kraken, Vorkath, Abyssal Sire, Grotesque Guardians, both Royal Titans and more.",
 		"Loot that goes into any container, such as a rune pouch, gem bag or reagent pouch, is counted.",
 		"Barrage and burst tasks: loot goes to the monster you killed, not to Death Spawns.",
 		"Screen warnings flash a red border at the edge, so you can always see the game.",
 		"Sanguinesti casts count two blood runes per charge, and granite cannonballs are priced as granite.",
 		"Superior Slayer alerts no longer suggest a prayer, and loot click-through is always off in the Wilderness and on PvP worlds.",
 		"Fewer settings: Automatic chat tabs always use every tracker, and Drop timer minimum 0 shows every drop.",
-		"Chat tabs no longer flicker when you hover them.",
-		"Ground item glow and drop timers use less CPU."
+		"Chat tabs no longer flicker when you hover them."
 	};
 	private static final int[] CHAT_TAB_TRACKER_SLOT_COMPONENTS = {
 		ComponentID.CHATBOX_TAB_CLAN,
@@ -4023,14 +4023,16 @@ public class PvmToolsPlugin extends Plugin
 			return false;
 		}
 
-		String name = npcName.toLowerCase(Locale.ENGLISH);
-		if (targetNames.contains(name))
+		String name = npcName.trim().toLowerCase(Locale.ENGLISH);
+		String task = taskName.trim().toLowerCase(Locale.ENGLISH);
+		if (targetNames.contains(name) || SlayerTaskBosses.countsFor(task, name))
 		{
 			return true;
 		}
 
-		// Covers tasks when RuneLite's Slayer plugin is off and cannot list the targets.
-		return name.contains(taskName.toLowerCase(Locale.ENGLISH).replaceAll("s$", ""));
+		// Covers monsters named after the task, also when RuneLite cannot list the targets.
+		// Boss tasks are saved with an article, such as "The Giant Mole".
+		return name.contains(task.replaceFirst("^the ", "").replaceAll("s$", ""));
 	}
 
 	private void syncSlayerTaskTargetNames()
@@ -4040,8 +4042,8 @@ public class PvmToolsPlugin extends Plugin
 			return;
 		}
 
-		// RuneLite already knows every monster that counts for a task, such as Cerberus
-		// for hellhounds, and lists those in the scene. A kill always starts in the scene.
+		// RuneLite knows which monsters count for a task and lists those in the scene, apart
+		// from bosses that only become attackable later; SlayerTaskBosses covers those.
 		for (NPC npc : slayerPluginService.getTargets())
 		{
 			if (npc.getName() != null)
