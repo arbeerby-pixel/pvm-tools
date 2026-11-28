@@ -19,7 +19,7 @@ PvM Toolkit turns combat drops and supplies into a clear answer to one question:
 - Each source shows kills, item icons, loot, cost, profit, and last activity.
 - Click an item to exclude or include it for that monster's counted profit.
 - Loot is counted only after a confirmed pickup; stacks retain their full quantity and value.
-- Server-reported rewards that go directly to inventory are counted after a short grace period, while ground drops still require pickup confirmation. Pickups that go straight into an open looting bag, herb sack, gem bag or seed box are counted too.
+- Server-reported rewards that go directly to inventory are counted after a short grace period, while ground drops still require pickup confirmation. Pickups that go straight into a container such as a looting bag, rune pouch, gem bag or reagent pouch are counted too.
 - Loot is attributed only to the NPC you are actively attacking, so nearby minions such as Zulrah's snakeling cannot claim the boss's drops.
 - Automatic Coins, Tokkul, and Numulite pickups are supported.
 - Loot and inventory can use OSRS GE guide, RuneLite market, or High Alch values.
