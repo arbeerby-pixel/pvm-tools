@@ -156,6 +156,8 @@ public class PvmToolsPlugin extends Plugin
 	private static final int NPC_DROP_TICK_WINDOW = 8;
 	private static final int NPC_DROP_DISTANCE = 8;
 	private static final int PENDING_PICKUP_TICK_WINDOW = 50;
+	private static final int PICKUP_REACH_TILES = 1;
+	private static final int DESPAWN_TIMER_TOLERANCE_TICKS = 2;
 	private static final int PENDING_SERVER_LOOT_TICK_WINDOW = 200;
 	private static final int PENDING_SERVER_LOOT_MAX_DISTANCE = 32;
 	private static final int ACTIVE_COMBAT_SOURCE_TICK_WINDOW = 200;
@@ -1384,7 +1386,7 @@ public class PvmToolsPlugin extends Plugin
 
 		if (quantityChange < 0)
 		{
-			countPickedUpNpcDrop(event.getTile(), event.getItem().getId(), -quantityChange);
+			countPickedUpNpcDrop(event.getTile(), event.getItem(), -quantityChange);
 		}
 	}
 
@@ -1402,7 +1404,7 @@ public class PvmToolsPlugin extends Plugin
 			return;
 		}
 
-		countPickedUpNpcDrop(event.getTile(), event.getItem().getId(), event.getItem().getQuantity());
+		countPickedUpNpcDrop(event.getTile(), event.getItem(), event.getItem().getQuantity());
 	}
 
 	@Subscribe
@@ -5684,14 +5686,14 @@ public class PvmToolsPlugin extends Plugin
 		triggerValuableDropAlert(key, itemId, quantity, getLootItemValue(itemId, quantity));
 	}
 
-	private void countPickedUpNpcDrop(Tile tile, int itemId, int removedQuantity)
+	private void countPickedUpNpcDrop(Tile tile, TileItem item, int removedQuantity)
 	{
 		if (removedQuantity <= 0)
 		{
 			return;
 		}
 
-		GroundItemKey key = new GroundItemKey(itemId, tile.getWorldLocation());
+		GroundItemKey key = new GroundItemKey(item.getId(), tile.getWorldLocation());
 		Integer trackedQuantity = npcDropQuantities.get(key);
 		if (trackedQuantity == null || trackedQuantity <= 0)
 		{
@@ -5710,11 +5712,11 @@ public class PvmToolsPlugin extends Plugin
 			return;
 		}
 
-		Player localPlayer = client.getLocalPlayer();
-		pendingPickup.markRemoved(countedQuantity, client.getTickCount(),
-			localPlayer != null && isPickupReach(localPlayer.getWorldLocation().distanceTo2D(tile.getWorldLocation())));
+		pendingPickup.markRemoved(
+			countedQuantity,
+			localPlayerDistanceTo(tile.getWorldLocation()),
+			wasTakenFromGround(client.getTickCount(), item.getDespawnTime(), item.getOwnership() == TileItem.OWNERSHIP_OTHER));
 		confirmPendingGroundPickup(pendingPickup);
-
 	}
 
 	private void confirmPendingGroundPickup(PendingGroundItemPickup pendingPickup)
@@ -5743,33 +5745,51 @@ public class PvmToolsPlugin extends Plugin
 	}
 
 	// A rune pouch, gem bag, looting bag and similar containers take the item before it
-	// reaches the inventory, so there is never an inventory gain to wait for. Taking an
-	// item the player clicked, from the tile the player stands on, is evidence enough.
+	// reaches the inventory, so there is never an inventory gain to wait for. The game
+	// tick comes after every packet of the tick: a clicked item that left the ground with
+	// time still on its despawn timer, with the player in reach and no inventory gain
+	// claiming it, went into a container. Each removal is judged once, on that tick.
 	private void confirmPickupsWithoutInventoryGain()
 	{
-		int tickCount = client.getTickCount();
 		for (PendingGroundItemPickup pendingPickup : new ArrayList<>(pendingGroundItemPickups))
 		{
-			if (pendingPickup.getRemovedQuantity() <= 0 || !pendingPickup.wasRemovedAtPlayer()
-				|| tickCount - pendingPickup.getRemovedTick() < 1)
+			if (!pendingPickup.takeContainerCheck() || pendingPickup.getRemovedQuantity() <= 0)
 			{
 				continue;
 			}
 
-			Integer trackedQuantity = npcDropQuantities.get(pendingPickup.getKey());
+			GroundItemKey key = pendingPickup.getKey();
+			Integer trackedQuantity = npcDropQuantities.get(key);
 			if (trackedQuantity == null || trackedQuantity <= 0)
 			{
 				continue;
 			}
 
-			recordConfirmedGroundPickup(pendingPickup, trackedQuantity,
-				Math.min(pendingPickup.getRemovedQuantity(), trackedQuantity));
+			// The item can leave the ground before the client has moved the player for the
+			// tick, so the closer of the two positions is the one that counts.
+			int distance = Math.min(pendingPickup.getRemovedDistance(), localPlayerDistanceTo(key.worldPoint));
+			if (isPickupReach(distance))
+			{
+				recordConfirmedGroundPickup(pendingPickup, trackedQuantity,
+					Math.min(pendingPickup.getRemovedQuantity(), trackedQuantity));
+			}
 		}
+	}
+
+	// The item's own timer tells a pickup from a despawn: an item that leaves the ground
+	// with time left was taken. An unknown timer (0) does not rule a pickup out.
+	static boolean wasTakenFromGround(int removedTick, int despawnTick, boolean ownedByOtherPlayer)
+	{
+		if (ownedByOtherPlayer)
+		{
+			return false;
+		}
+		return despawnTick <= 0 || removedTick < despawnTick - DESPAWN_TIMER_TOLERANCE_TICKS;
 	}
 
 	static boolean isPickupReach(int distanceToItem)
 	{
-		return distanceToItem >= 0 && distanceToItem <= 1;
+		return distanceToItem >= 0 && distanceToItem <= PICKUP_REACH_TILES;
 	}
 
 	private void recordConfirmedGroundPickup(PendingGroundItemPickup pendingPickup, int trackedQuantity, int confirmed)
@@ -6219,10 +6239,17 @@ public class PvmToolsPlugin extends Plugin
 
 	private boolean isLocalPlayerNear(WorldPoint worldPoint)
 	{
+		return localPlayerDistanceTo(worldPoint) <= 3;
+	}
+
+	private int localPlayerDistanceTo(WorldPoint worldPoint)
+	{
 		Player localPlayer = client.getLocalPlayer();
-		return localPlayer != null
-			&& localPlayer.getWorldLocation().getPlane() == worldPoint.getPlane()
-			&& localPlayer.getWorldLocation().distanceTo2D(worldPoint) <= 3;
+		if (localPlayer == null || localPlayer.getWorldLocation().getPlane() != worldPoint.getPlane())
+		{
+			return Integer.MAX_VALUE;
+		}
+		return localPlayer.getWorldLocation().distanceTo2D(worldPoint);
 	}
 
 	private boolean isDangerousPvpArea()
@@ -8060,8 +8087,8 @@ public class PvmToolsPlugin extends Plugin
 		private final int tick;
 		private final int quantity;
 		private int removedQuantity;
-		private int removedTick;
-		private boolean removedAtPlayer;
+		private int removedDistance;
+		private boolean containerCheckPending;
 
 		private PendingGroundItemPickup(GroundItemKey key, int tick, int quantity)
 		{
@@ -8081,21 +8108,24 @@ public class PvmToolsPlugin extends Plugin
 			return tick;
 		}
 
-		private void markRemoved(int quantity, int tick, boolean atPlayer)
+		private void markRemoved(int quantity, int distanceToPlayer, boolean takenFromGround)
 		{
 			removedQuantity = Math.min(this.quantity, removedQuantity + Math.max(0, quantity));
-			removedTick = tick;
-			removedAtPlayer = atPlayer;
+			removedDistance = distanceToPlayer;
+			containerCheckPending = takenFromGround;
 		}
 
-		private boolean wasRemovedAtPlayer()
+		private int getRemovedDistance()
 		{
-			return removedAtPlayer;
+			return removedDistance;
 		}
 
-		private int getRemovedTick()
+		// True once per removal that may be a container pickup.
+		private boolean takeContainerCheck()
 		{
-			return removedTick;
+			boolean pending = containerCheckPending;
+			containerCheckPending = false;
+			return pending;
 		}
 
 		private int getRemovedQuantity()
