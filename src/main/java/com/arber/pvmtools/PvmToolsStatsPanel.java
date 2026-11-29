@@ -93,6 +93,7 @@ class PvmToolsStatsPanel extends PluginPanel
 	private boolean taskLogVisible;
 	private boolean lootLogVisible;
 	private int visibleTrackedLootCount = LOOT_LOG_PAGE_SIZE;
+	private boolean raidLootTabSelected;
 	private List<Object> renderedLootLogSignature;
 	private boolean renderedLootLogHasLoadingNames;
 	private int renderedTaskHistorySize = -1;
@@ -449,13 +450,15 @@ class PvmToolsStatsPanel extends PluginPanel
 	private void refreshLootLog(boolean force)
 	{
 		PvmToolsStats stats = panelSnapshot.getStats();
-		List<PvmLootSourceStat> sources = stats.getCombatLootSources();
+		List<PvmLootSourceStat> sources = lootSourcesForTab(stats.getCombatLootSources(), raidLootTabSelected);
 		long totalKills = 0L;
+		long allDrops = 0L;
 		long countedLoot = 0L;
 		long supplyCost = 0L;
 		for (PvmLootSourceStat source : sources)
 		{
 			totalKills += source.getKills();
+			allDrops += source.getTotalValue();
 			countedLoot += panelSnapshot.getCountedLootValue(source);
 			supplyCost += source.getSupplyCostValue();
 		}
@@ -463,9 +466,10 @@ class PvmToolsStatsPanel extends PluginPanel
 		// The open log is refreshed with every stats change; rebuild its cards only when it would look different.
 		List<Object> signature = List.of(
 			panelSnapshot.getPeriod(),
+			raidLootTabSelected,
 			visibleTrackedLootCount,
 			sources.size(),
-			stats.getCombatLootValue(),
+			allDrops,
 			totalKills,
 			countedLoot,
 			supplyCost,
@@ -478,7 +482,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		renderedLootLogHasLoadingNames = false;
 		lootLogContent.removeAll();
 
-		JLabel title = new JLabel("Combat Loot - " + panelSnapshot.getPeriod().getDisplayName(), SwingConstants.CENTER);
+		JLabel title = new JLabel((raidLootTabSelected ? "Raid Loot - " : "Combat Loot - ") + panelSnapshot.getPeriod().getDisplayName(), SwingConstants.CENTER);
 		title.setForeground(Color.WHITE);
 		title.setFont(FontManager.getRunescapeBoldFont());
 		title.setAlignmentX(CENTER_ALIGNMENT);
@@ -488,25 +492,34 @@ class PvmToolsStatsPanel extends PluginPanel
 		JButton backButton = actionButton("Back to Stats", ColorScheme.DARKER_GRAY_COLOR, Color.WHITE);
 		backButton.addActionListener(e -> showMainPanel());
 		lootLogContent.add(buttonRow(backButton));
+		lootLogContent.add(lootLogTabRow());
 		lootLogContent.add(Box.createVerticalStrut(4));
-		JLabel excludeHint = new JLabel("<html><center>Click an item to leave it out of this monster's counted profit. Panel totals and chat tabs are not affected.</center></html>", SwingConstants.CENTER);
+		String excludeScope = raidLootTabSelected ? "this raid's" : "this monster's";
+		JLabel excludeHint = new JLabel("<html><center>Click an item to leave it out of " + excludeScope + " counted profit. Panel totals and chat tabs are not affected.</center></html>", SwingConstants.CENTER);
 		excludeHint.setForeground(MUTED_TEXT);
 		excludeHint.setAlignmentX(CENTER_ALIGNMENT);
 		lootLogContent.add(excludeHint);
 		lootLogContent.add(Box.createVerticalStrut(8));
 
-		JPanel summary = statsCard("Combat Loot Summary");
-		addStaticRow(summary, "All drops", formatGp(stats.getCombatLootValue()), MUTED_TEXT);
+		JPanel summary = statsCard(raidLootTabSelected ? "Raid Loot Summary" : "Combat Loot Summary");
+		addStaticRow(summary, raidLootTabSelected ? "All rewards" : "All drops", formatGp(allDrops), MUTED_TEXT);
 		addStaticRow(summary, "Counted loot", formatGp(countedLoot), PROFIT_COLOR);
 		addStaticRow(summary, "Supply cost", formatGp(supplyCost), COST_COLOR);
 		long totalProfit = countedLoot - supplyCost;
 		addStaticRow(summary, "Counted profit", formatSignedGp(totalProfit), totalProfit >= 0L ? PROFIT_COLOR : COST_COLOR);
-		addStaticRow(summary, "Monsters", formatCount(sources.size()), MUTED_TEXT);
-		addStaticRow(summary, "Kills", formatCount(totalKills), MUTED_TEXT);
+		addStaticRow(summary, raidLootTabSelected ? "Raids" : "Monsters", formatCount(sources.size()), MUTED_TEXT);
+		addStaticRow(summary, raidLootTabSelected ? "Chests" : "Kills", formatCount(totalKills), MUTED_TEXT);
 		lootLogContent.add(summary);
 		lootLogContent.add(Box.createVerticalStrut(8));
 
-		if (sources.isEmpty())
+		if (sources.isEmpty() && raidLootTabSelected)
+		{
+			JPanel emptyCard = statsCard("No Raid Loot Yet");
+			addPlainLine(emptyCard, "Open the reward chest after a raid to record it.", MUTED_TEXT);
+			addPlainLine(emptyCard, "Chambers of Xeric, Theatre of Blood, Tombs of Amascut.", MUTED_TEXT);
+			lootLogContent.add(emptyCard);
+		}
+		else if (sources.isEmpty())
 		{
 			JPanel emptyCard = statsCard("No Combat Loot Yet");
 			addPlainLine(emptyCard, "Pick up a new NPC drop to start its loot record.", MUTED_TEXT);
@@ -540,6 +553,49 @@ class PvmToolsStatsPanel extends PluginPanel
 
 		lootLogContent.revalidate();
 		lootLogContent.repaint();
+	}
+
+	static List<PvmLootSourceStat> lootSourcesForTab(List<PvmLootSourceStat> sources, boolean raids)
+	{
+		List<PvmLootSourceStat> shown = new ArrayList<>();
+		for (PvmLootSourceStat source : sources)
+		{
+			if (PvmRaidLoot.isRaid(source.getName()) == raids)
+			{
+				shown.add(source);
+			}
+		}
+		return shown;
+	}
+
+	private JPanel lootLogTabRow()
+	{
+		JPanel row = new JPanel(new GridLayout(1, 2, 4, 0));
+		row.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		row.setBorder(BorderFactory.createEmptyBorder(4, 28, 2, 28));
+		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+		row.add(lootLogTabButton("Monsters", false));
+		row.add(lootLogTabButton("Raids", true));
+		return row;
+	}
+
+	private JButton lootLogTabButton(String text, boolean raids)
+	{
+		boolean selected = raidLootTabSelected == raids;
+		JButton button = actionButton(
+			text,
+			selected ? ColorScheme.BRAND_ORANGE : ColorScheme.DARKER_GRAY_COLOR,
+			selected ? Color.BLACK : Color.WHITE);
+		button.addActionListener(e ->
+		{
+			if (raidLootTabSelected != raids)
+			{
+				raidLootTabSelected = raids;
+				visibleTrackedLootCount = LOOT_LOG_PAGE_SIZE;
+				refreshLootLog(true);
+			}
+		});
+		return button;
 	}
 
 	// Leaving out an item that is worth nothing changes no total, but its cell still has to redraw.

@@ -15,25 +15,25 @@ public class PvmUpdateScrollTriggerTest
 		Method method = PvmToolsPlugin.class.getDeclaredMethod("getPluginVersion");
 		method.setAccessible(true);
 		String bundledVersion = (String) method.invoke(new PvmToolsPlugin());
-		assertEquals("1.4.22", bundledVersion);
-		assertTrue(PvmToolsPlugin.shouldShowUpdateScroll(bundledVersion, "1.4.21", false));
+		assertEquals("1.4.23", bundledVersion);
+		assertTrue(PvmToolsPlugin.shouldShowUpdateScroll(bundledVersion, "1.4.22", false));
 	}
 
 	@Test
 	public void newVersionTriggersUpdateScroll()
 	{
-		assertTrue(PvmToolsPlugin.shouldShowUpdateScroll("1.4.22", "1.4.21", false));
+		assertTrue(PvmToolsPlugin.shouldShowUpdateScroll("1.4.23", "1.4.22", false));
 	}
 
 	@Test
 	public void sameVersionDoesNotTriggerTwice()
 	{
-		assertFalse(PvmToolsPlugin.shouldShowUpdateScroll("1.4.22", "1.4.22", false));
+		assertFalse(PvmToolsPlugin.shouldShowUpdateScroll("1.4.23", "1.4.23", false));
 	}
 
 	@Test
 	public void explicitOptOutIsRespected()
 	{
-		assertFalse(PvmToolsPlugin.shouldShowUpdateScroll("1.4.22", "1.4.21", true));
+		assertFalse(PvmToolsPlugin.shouldShowUpdateScroll("1.4.23", "1.4.22", true));
 	}
 }

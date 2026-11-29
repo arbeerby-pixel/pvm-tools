@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -81,6 +82,7 @@ import net.runelite.api.events.ProjectileMoved;
 import net.runelite.api.events.ScriptPreFired;
 import net.runelite.api.events.StatChanged;
 import net.runelite.api.events.VarbitChanged;
+import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.ObjectID;
@@ -239,13 +241,13 @@ public class PvmToolsPlugin extends Plugin
 	private static final int REDRAW_CHAT_BUTTONS_SCRIPT = 178;
 	private static final int CHATBOX_INIT_SCRIPT = 925;
 	private static final String[] UPDATE_SCROLL_NOTES = {
+		"Raid rewards are tracked: Chambers of Xeric, Theatre of Blood and Tombs of Amascut have their own Raids tab in the Combat Loot Log.",
 		"Slayer bosses count on your task: Cerberus, Kraken, Vorkath, Abyssal Sire, Grotesque Guardians, both Royal Titans and more.",
 		"Loot that goes into any container, such as a rune pouch, gem bag or reagent pouch, is counted.",
 		"Barrage and burst tasks: loot goes to the monster you killed, not to Death Spawns.",
 		"Screen warnings flash a red border at the edge, so you can always see the game.",
 		"Sanguinesti casts count two blood runes per charge, and granite cannonballs are priced as granite.",
 		"Superior Slayer alerts no longer suggest a prayer, and loot click-through is always off in the Wilderness and on PvP worlds.",
-		"Fewer settings: Automatic chat tabs always use every tracker, and Drop timer minimum 0 shows every drop.",
 		"Chat tabs no longer flicker when you hover them."
 	};
 	private static final int[] CHAT_TAB_TRACKER_SLOT_COMPONENTS = {
@@ -463,6 +465,7 @@ public class PvmToolsPlugin extends Plugin
 	private String currentSlayerTaskName = "";
 	private String currentSlayerTaskLocation = "";
 	private final Set<String> currentSlayerTaskTargetNames = new HashSet<>();
+	private boolean raidChestRecorded;
 	private boolean slayerTaskCompletionMessageSeen;
 	private int currentSlayerTaskAmount;
 	private int currentSlayerTaskInitialAmount;
@@ -949,6 +952,11 @@ public class PvmToolsPlugin extends Plugin
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
+		if (event.getGameState() == GameState.LOADING)
+		{
+			// Leaving the reward room is what makes the next chest a new one.
+			raidChestRecorded = false;
+		}
 		if (event.getGameState() == GameState.LOGGED_IN)
 		{
 			synchronizeAccountPersistence(false);
@@ -1168,6 +1176,62 @@ public class PvmToolsPlugin extends Plugin
 			confirmConsumableUsage(event.getItemContainer());
 			syncInventoryInfoBox();
 		}
+	}
+
+	@Subscribe
+	public void onWidgetLoaded(WidgetLoaded event)
+	{
+		String raidName = PvmRaidLoot.raidForRewardInterface(event.getGroupId());
+		if (raidName == null || raidChestRecorded || !isAccountActivityReady() || !isLoggedIn())
+		{
+			return;
+		}
+
+		// The chest can be opened again before leaving, and must count once.
+		raidChestRecorded = recordRaidChestLoot(raidName, client.getItemContainer(PvmRaidLoot.rewardChest(raidName)));
+	}
+
+	private boolean recordRaidChestLoot(String raidName, ItemContainer chest)
+	{
+		if (chest == null || chest.getItems() == null
+			|| accountPersistence().needsReload() || !accountPersistence().hasProfile())
+		{
+			return false;
+		}
+
+		Map<Integer, Integer> quantities = new LinkedHashMap<>();
+		for (Item item : chest.getItems())
+		{
+			if (item != null && item.getId() > 0 && item.getQuantity() > 0)
+			{
+				quantities.merge(item.getId(), item.getQuantity(), Integer::sum);
+			}
+		}
+		if (quantities.isEmpty())
+		{
+			return false;
+		}
+
+		List<PvmDropStat> drops = new ArrayList<>();
+		for (Map.Entry<Integer, Integer> entry : quantities.entrySet())
+		{
+			int itemId = entry.getKey();
+			int quantity = entry.getValue();
+			long value = Math.max(0L, getLootItemValue(itemId, quantity));
+			cacheItemDisplayName(itemId);
+			npcLootValue += value;
+			addLootStats(itemId, quantity, value, raidName);
+			drops.add(new PvmDropStat(itemId, quantity, value, 1L));
+		}
+
+		markPvmActivity();
+		addCombatLootStats(raidName, 0, drops, true);
+		if (isForeverTrackerMode())
+		{
+			persistLootTrackerValue();
+		}
+		refreshStatsPanel();
+		return true;
 	}
 
 	@Subscribe
