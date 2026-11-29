@@ -35,6 +35,8 @@ class PvmToolsStats
 	private final Map<Integer, DropTotals> dropsByItem = new HashMap<>();
 	private final Map<String, LootSourceTotals> combatLootBySource = new LinkedHashMap<>();
 	private final Map<String, Long> pendingCombatSupplyCostBySource = new HashMap<>();
+	// The names as the game spells them; the cost map is keyed in lower case.
+	private final Map<String, String> pendingCombatSupplyNames = new HashMap<>();
 	private PvmDropStat bestPickup;
 
 	PvmToolsStats(String periodId)
@@ -179,6 +181,7 @@ class PvmToolsStats
 			copy.combatLootBySource.put(entry.getKey(), entry.getValue().copy());
 		}
 		copy.pendingCombatSupplyCostBySource.putAll(pendingCombatSupplyCostBySource);
+		copy.pendingCombatSupplyNames.putAll(pendingCombatSupplyNames);
 		copy.bestPickup = bestPickup == null ? null : new PvmDropStat(bestPickup.getItemId(), bestPickup.getQuantity(), bestPickup.getValue(), bestPickup.getPickupCount());
 		return copy;
 	}
@@ -231,7 +234,7 @@ class PvmToolsStats
 				pendingCombatSupply.append('!');
 			}
 			pendingCombatSupply.append(Base64.getUrlEncoder().withoutPadding()
-				.encodeToString(entry.getKey().getBytes(StandardCharsets.UTF_8)))
+				.encodeToString(pendingCombatSupplyNames.getOrDefault(entry.getKey(), entry.getKey()).getBytes(StandardCharsets.UTF_8)))
 				.append('~').append(entry.getValue());
 		}
 
@@ -386,6 +389,7 @@ class PvmToolsStats
 		dropsByItem.clear();
 		combatLootBySource.clear();
 		pendingCombatSupplyCostBySource.clear();
+		pendingCombatSupplyNames.clear();
 		bestPickup = null;
 	}
 
@@ -405,6 +409,7 @@ class PvmToolsStats
 		ammoCount = 0L;
 		zulrahScaleCount = 0L;
 		pendingCombatSupplyCostBySource.clear();
+		pendingCombatSupplyNames.clear();
 		for (LootSourceTotals source : combatLootBySource.values())
 		{
 			source.supplyCostValue = 0L;
@@ -498,6 +503,7 @@ class PvmToolsStats
 			ignored -> new LootSourceTotals(cleanName, combatLevel));
 		source.supplyCostValue += pendingCombatSupplyCostBySource.getOrDefault(normalizedName, 0L);
 		pendingCombatSupplyCostBySource.remove(normalizedName);
+		pendingCombatSupplyNames.remove(normalizedName);
 		source.addLoot(combatLevel, drops, timestampMillis, countKill);
 	}
 
@@ -513,6 +519,7 @@ class PvmToolsStats
 		if (source == null || source.dropsByItem.isEmpty())
 		{
 			pendingCombatSupplyCostBySource.merge(normalizedName, value, Long::sum);
+			pendingCombatSupplyNames.putIfAbsent(normalizedName, sourceName.trim());
 			return;
 		}
 
@@ -621,21 +628,27 @@ class PvmToolsStats
 		return drops;
 	}
 
-	// Supplies are charged to a raid before its chest is opened, and a failed raid never
-	// gets a chest, so a raid can have a cost and no loot yet.
-	List<PvmLootSourceStat> getRaidsAwaitingLoot()
+	// A cost is saved before any loot: supplies are used during the fight, a failed raid
+	// never gets a chest, and some monsters are never looted. These sources have a cost
+	// and nothing else yet.
+	List<PvmLootSourceStat> getSourcesAwaitingLoot(boolean raids)
 	{
-		List<PvmLootSourceStat> raids = new ArrayList<>();
+		List<PvmLootSourceStat> sources = new ArrayList<>();
 		for (Map.Entry<String, Long> entry : pendingCombatSupplyCostBySource.entrySet())
 		{
 			String raidName = PvmRaidLoot.displayName(entry.getKey());
-			if (raidName != null && entry.getValue() > 0L)
+			if (entry.getValue() <= 0L || (raidName != null) != raids)
 			{
-				raids.add(new PvmLootSourceStat(raidName, 0, 0L, 0L, entry.getValue(), List.of()));
+				continue;
 			}
+			String name = raidName != null ? raidName : pendingCombatSupplyNames.getOrDefault(entry.getKey(), entry.getKey());
+			sources.add(new PvmLootSourceStat(name, 0, 0L, 0L, entry.getValue(), List.of()));
 		}
-		raids.sort(Comparator.comparing(PvmLootSourceStat::getName));
-		return raids;
+		sources.sort(Comparator
+			.comparingLong(PvmLootSourceStat::getSupplyCostValue)
+			.reversed()
+			.thenComparing(PvmLootSourceStat::getName));
+		return sources;
 	}
 
 	List<PvmLootSourceStat> getCombatLootSources()
@@ -743,6 +756,7 @@ class PvmToolsStats
 				if (!name.isBlank() && !"Previously tracked loot".equalsIgnoreCase(name) && cost > 0L)
 				{
 					pendingCombatSupplyCostBySource.put(name.toLowerCase(java.util.Locale.ENGLISH), cost);
+					pendingCombatSupplyNames.put(name.toLowerCase(java.util.Locale.ENGLISH), name);
 				}
 			}
 			catch (IllegalArgumentException ignored)

@@ -173,6 +173,8 @@ public class PvmToolsPlugin extends Plugin
 	private static final int CANNON_PICKUP_SUPPRESS_TICKS = 6;
 	private static final int UPDATE_SCROLL_READY_TICKS = 2;
 	private static final int SLAYER_TASK_COMPLETION_CONFIRM_TICKS = 5;
+	private static final int SLAYER_TASK_LAST_DROP_TICKS = 12;
+	private static final int SLAYER_TASK_LAST_LOOT_TICKS = 200;
 	private static final long SLAYER_TASK_INACTIVITY_TIMEOUT_MILLIS = Duration.ofMinutes(2).toMillis();
 	private static final long SLAYER_TASK_CHECKPOINT_INTERVAL_MILLIS = Duration.ofSeconds(45).toMillis();
 	// Logout, hop, account switch, shutdown and client close all force a flush, so this only bounds a crash.
@@ -187,6 +189,7 @@ public class PvmToolsPlugin extends Plugin
 	private static final String SAVED_SUPPLY_COST_BREAKDOWN_KEY = "savedSupplyCostTrackerBreakdown";
 	private static final String SAVED_COMBAT_XP_TRACKER_KEY = "savedCombatXpTrackerValuesV2";
 	private static final String SAVED_SLAYER_XP_TRACKER_KEY = "savedSlayerXpTrackerValueV2";
+	private static final String COLLAPSED_PANEL_CARDS_KEY = "collapsedPanelCards";
 	private static final String SAVED_STATS_DAY_KEY = "savedStatsDayV1";
 	private static final String SAVED_STATS_WEEK_KEY = "savedStatsWeekV1";
 	private static final String SAVED_STATS_MONTH_KEY = "savedStatsMonthV1";
@@ -464,6 +467,7 @@ public class PvmToolsPlugin extends Plugin
 	private String currentSlayerTaskLocation = "";
 	private final Set<String> currentSlayerTaskTargetNames = new HashSet<>();
 	private boolean raidChestRecorded;
+	private Set<String> collapsedPanelCards;
 	private boolean lastLoadingIntoInstance;
 	private String lastRaidChestName = "";
 	private long lastRaidChestMillis;
@@ -486,6 +490,8 @@ public class PvmToolsPlugin extends Plugin
 	private long currentSlayerTaskZulrahScaleCount;
 	private boolean slayerTaskObservedActive;
 	private int pendingSlayerTaskCompletionTicks;
+	// Tick the task was completed on while its last loot is still on the ground, else -1.
+	private int slayerTaskCompletedTick = -1;
 	private boolean trackerValuesLoaded;
 	private PvmAccountPersistence accountPersistence;
 	private long accountPersistenceGeneration;
@@ -823,6 +829,7 @@ public class PvmToolsPlugin extends Plugin
 			updateScrollGeneration++;
 			slayerTaskObservedActive = false;
 			pendingSlayerTaskCompletionTicks = 0;
+			slayerTaskCompletedTick = -1;
 			clearPluginInfoBoxes();
 			hooks.registerRenderableDrawListener(drawListener);
 			overlayManager.remove(warningOverlay);
@@ -1000,6 +1007,7 @@ public class PvmToolsPlugin extends Plugin
 			updateScrollReadyTicks = 0;
 			slayerTaskObservedActive = false;
 			pendingSlayerTaskCompletionTicks = 0;
+			slayerTaskCompletedTick = -1;
 			pauseCurrentSlayerTaskTimer();
 			checkpointStatsPersistence(System.currentTimeMillis(), true);
 			checkpointTrackerPersistence(System.currentTimeMillis(), true);
@@ -4061,7 +4069,12 @@ public class PvmToolsPlugin extends Plugin
 
 	private void addLootStats(int itemId, long quantity, long value, String sourceName)
 	{
-		if (config.slayerTrackingEnabled()
+		addLootStats(itemId, quantity, value, sourceName, !isSlayerTaskWrappingUp());
+	}
+
+	private void addLootStats(int itemId, long quantity, long value, String sourceName, boolean mayCountForTask)
+	{
+		if (config.slayerTrackingEnabled() && mayCountForTask
 			&& isCurrentTaskTarget(sourceName != null ? sourceName : activeCombatLootSourceName))
 		{
 			resumeCurrentSlayerTaskTimer();
@@ -4107,12 +4120,12 @@ public class PvmToolsPlugin extends Plugin
 
 	private boolean isFightingCurrentTaskTarget()
 	{
-		return isCombatSourceActive() && isCurrentTaskTarget(activeCombatLootSourceName);
+		return !isSlayerTaskWrappingUp() && isCombatSourceActive() && isCurrentTaskTarget(activeCombatLootSourceName);
 	}
 
 	private boolean hasCurrentTaskTargetInScene()
 	{
-		if (slayerPluginService == null || currentSlayerTaskName.isBlank())
+		if (slayerPluginService == null || currentSlayerTaskName.isBlank() || isSlayerTaskWrappingUp())
 		{
 			return false;
 		}
@@ -4336,6 +4349,7 @@ public class PvmToolsPlugin extends Plugin
 		}
 
 		pendingSlayerTaskCompletionTicks = 0;
+		slayerTaskCompletedTick = -1;
 		if (currentSlayerTaskName.isBlank())
 		{
 			startSlayerTask(taskName, taskLocation, amount, initialAmount);
@@ -4403,7 +4417,66 @@ public class PvmToolsPlugin extends Plugin
 
 		boolean completed = isCompletedSlayerTask();
 		currentSlayerTaskAmount = 0;
+		int tickCount = client.getTickCount();
+		if (slayerTaskCompletedTick < 0)
+		{
+			slayerTaskCompletedTick = tickCount - pendingSlayerTaskCompletionTicks;
+			refreshStatsPanel();
+		}
+
+		// RuneLite reports the task as done the moment the last monster dies, before its
+		// loot is picked up. The task stays open until that loot is gone from the ground.
+		if (completed && shouldWaitForLastTaskLoot(tickCount - slayerTaskCompletedTick, hasUnlootedTaskDrops()))
+		{
+			return;
+		}
 		finishCurrentSlayerTask(completed);
+	}
+
+	static boolean shouldWaitForLastTaskLoot(int ticksSinceCompletion, boolean unlootedTaskDrops)
+	{
+		if (ticksSinceCompletion < SLAYER_TASK_LAST_DROP_TICKS)
+		{
+			// The last drop appears a few ticks after the kill is counted.
+			return true;
+		}
+		return unlootedTaskDrops && ticksSinceCompletion < SLAYER_TASK_LAST_LOOT_TICKS;
+	}
+
+	private boolean isSlayerTaskWrappingUp()
+	{
+		return slayerTaskCompletedTick >= 0;
+	}
+
+	// While a finished task waits for its last loot, only kills from before it ended count.
+	private boolean countsForSlayerTask(NpcDeathDropSource source)
+	{
+		if (!isSlayerTaskWrappingUp())
+		{
+			return true;
+		}
+		return source != null && isKillBeforeTaskEnd(source.getTick(), slayerTaskCompletedTick);
+	}
+
+	static boolean isKillBeforeTaskEnd(int deathTick, int taskCompletedTick)
+	{
+		return deathTick <= taskCompletedTick + 2;
+	}
+
+	private boolean hasUnlootedTaskDrops()
+	{
+		for (Map.Entry<GroundItemKey, NpcDeathDropSource> entry : npcDropSources.entrySet())
+		{
+			NpcDeathDropSource source = entry.getValue();
+			if (source != null
+				&& npcDropQuantities.getOrDefault(entry.getKey(), 0) > 0
+				&& countsForSlayerTask(source)
+				&& isCurrentTaskTarget(source.getName()))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private void startSlayerTask(String taskName, String taskLocation, int amount, int initialAmount)
@@ -4430,6 +4503,7 @@ public class PvmToolsPlugin extends Plugin
 		currentSlayerTaskZulrahScaleCount = 0L;
 		slayerTaskObservedActive = true;
 		pendingSlayerTaskCompletionTicks = 0;
+		slayerTaskCompletedTick = -1;
 		persistCurrentSlayerTaskState();
 		refreshStatsPanel();
 	}
@@ -4488,6 +4562,7 @@ public class PvmToolsPlugin extends Plugin
 		currentSlayerTaskZulrahScaleCount = 0L;
 		slayerTaskObservedActive = false;
 		pendingSlayerTaskCompletionTicks = 0;
+		slayerTaskCompletedTick = -1;
 	}
 
 	private PvmTaskSnapshot buildCurrentSlayerTaskSnapshot()
@@ -5019,6 +5094,47 @@ public class PvmToolsPlugin extends Plugin
 	boolean isCombatLootItemExcluded(String sourceName, int itemId)
 	{
 		return excludedCombatLootItems.contains(combatLootExclusionKey(sourceName, itemId));
+	}
+
+	// Which side-panel sections the user has folded away. Kept per RuneLite profile.
+	boolean isPanelCardCollapsed(String key)
+	{
+		return collapsedPanelCards().contains(key);
+	}
+
+	void setPanelCardCollapsed(String key, boolean collapsed)
+	{
+		Set<String> cards = collapsedPanelCards();
+		if (collapsed ? cards.add(key) : cards.remove(key))
+		{
+			configManager.setConfiguration(PvmToolsConfig.GROUP, COLLAPSED_PANEL_CARDS_KEY, String.join(",", cards));
+		}
+	}
+
+	private synchronized Set<String> collapsedPanelCards()
+	{
+		if (collapsedPanelCards == null)
+		{
+			collapsedPanelCards = parseCollapsedPanelCards(
+				configManager.getConfiguration(PvmToolsConfig.GROUP, COLLAPSED_PANEL_CARDS_KEY));
+		}
+		return collapsedPanelCards;
+	}
+
+	static Set<String> parseCollapsedPanelCards(String saved)
+	{
+		Set<String> cards = java.util.concurrent.ConcurrentHashMap.newKeySet();
+		if (saved != null)
+		{
+			for (String key : saved.split(","))
+			{
+				if (!key.isBlank())
+				{
+					cards.add(key.trim());
+				}
+			}
+		}
+		return cards;
 	}
 
 	void toggleCombatLootItemExcluded(String sourceName, int itemId)
@@ -5969,7 +6085,7 @@ public class PvmToolsPlugin extends Plugin
 		cacheItemDisplayName(itemId);
 		markPvmActivity();
 		npcLootValue += value;
-		addLootStats(itemId, quantity, value, source == null ? null : source.getName());
+		addLootStats(itemId, quantity, value, source == null ? null : source.getName(), countsForSlayerTask(source));
 		if (source != null)
 		{
 			boolean countKill = source.markLootRecorded();

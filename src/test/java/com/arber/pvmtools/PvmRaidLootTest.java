@@ -71,7 +71,7 @@ public class PvmRaidLootTest
 		stats.addCombatSupplyCost("Tombs of Amascut", 0, 180_000L);
 		stats.addCombatSupplyCost("Greater demon", 92, 5_000L);
 
-		List<PvmLootSourceStat> waiting = stats.getRaidsAwaitingLoot();
+		List<PvmLootSourceStat> waiting = stats.getSourcesAwaitingLoot(true);
 		assertEquals(1, waiting.size());
 		assertEquals("Tombs of Amascut", waiting.get(0).getName());
 		assertEquals(180_000L, waiting.get(0).getSupplyCostValue());
@@ -79,9 +79,9 @@ public class PvmRaidLootTest
 
 		// The cost survives a save and moves onto the raid with its first chest.
 		PvmToolsStats reloaded = PvmToolsStats.deserialize(stats.serialize(), "all");
-		assertEquals(1, reloaded.getRaidsAwaitingLoot().size());
+		assertEquals(1, reloaded.getSourcesAwaitingLoot(true).size());
 		reloaded.addCombatLoot("Tombs of Amascut", 0, List.of(new PvmDropStat(4151, 1, 1_400_000L, 1L)), 1_000L);
-		assertTrue(reloaded.getRaidsAwaitingLoot().isEmpty());
+		assertTrue(reloaded.getSourcesAwaitingLoot(true).isEmpty());
 		assertEquals(180_000L, reloaded.getCombatLootSources().get(0).getSupplyCostValue());
 	}
 

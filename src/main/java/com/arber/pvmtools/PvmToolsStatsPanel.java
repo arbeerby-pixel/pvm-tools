@@ -3,6 +3,7 @@ package com.arber.pvmtools;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
 import java.awt.GridLayout;
@@ -63,6 +64,7 @@ class PvmToolsStatsPanel extends PluginPanel
 	private static final int CARD_TEXT_WIDTH = 184;
 	private static final int MIN_ITEM_NAME_LENGTH = 6;
 	private static final String SUPPLY_USED_SUFFIX = "Used";
+	private static final int COLLAPSE_TOGGLE_WIDTH = 28;
 	private static final DateTimeFormatter TASK_DATE_FORMATTER = DateTimeFormatter
 		.ofPattern("dd MMM yyyy, HH:mm", Locale.ENGLISH)
 		.withZone(ZoneId.systemDefault());
@@ -210,7 +212,7 @@ class PvmToolsStatsPanel extends PluginPanel
 
 	private void addCurrentTask(JPanel content)
 	{
-		JPanel taskCard = statsCard("Current Slayer Task");
+		JPanel taskCard = statsCard("Current Slayer Task", "task");
 		taskCard.setToolTipText("Task-only totals since this task was first recorded; selected-period totals include earlier activity and death fees.");
 		addHeroMetric(taskCard, "taskName", "Task", XP_COLOR);
 
@@ -219,6 +221,8 @@ class PvmToolsStatsPanel extends PluginPanel
 		addStatTile(taskTiles, "taskTime", "Time", MUTED_TEXT);
 		addStatTile(taskTiles, "taskProfit", "Profit", PROFIT_COLOR);
 		addStatTile(taskTiles, "taskXp", "XP", XP_COLOR);
+		addStatTile(taskTiles, "taskProfitRate", "Profit / hour", PROFIT_COLOR);
+		addStatTile(taskTiles, "taskXpRate", "XP / hour", XP_COLOR);
 		taskCard.add(taskTiles);
 		taskEfficiencyStrip = addInfoStrip(taskCard, "taskEfficiency", "Efficiency", MUTED_TEXT);
 		content.add(taskCard);
@@ -247,7 +251,7 @@ class PvmToolsStatsPanel extends PluginPanel
 
 	private void addStatsCards(JPanel content)
 	{
-		JPanel summaryCard = statsCard("Selected Period");
+		JPanel summaryCard = statsCard("Selected Period", "period");
 		summaryCard.setToolTipText("Panel totals use the selected period.");
 		addHeroMetric(summaryCard, "periodProfit", "Net profit", PROFIT_COLOR);
 
@@ -267,7 +271,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		summaryCard.add(chatTabScopeRow);
 		content.add(summaryCard);
 
-		JPanel dropHighlightsCard = statsCard("Drop Highlights");
+		JPanel dropHighlightsCard = statsCard("Drop Highlights", "drops");
 		addInfoStrip(dropHighlightsCard, "dropMostCommon", "Most often picked", PROFIT_COLOR);
 		addInfoStrip(dropHighlightsCard, "dropMostValuable", "Top item by value", PROFIT_COLOR);
 		addInfoStrip(dropHighlightsCard, "dropBestPickup", "Best single pickup", PROFIT_COLOR);
@@ -284,7 +288,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		content.add(Box.createVerticalStrut(8));
 		content.add(dropHighlightsCard);
 
-		JPanel supplyDetailsCard = statsCard("Supply Details");
+		JPanel supplyDetailsCard = statsCard("Supply Details", "supplies");
 		addSupplyRow(supplyDetailsCard, "detailPotions", "Potions");
 		addSupplyRow(supplyDetailsCard, "detailFood", "Food");
 		addSupplyRow(supplyDetailsCard, "detailCannonballs", "Cannonballs");
@@ -298,7 +302,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		content.add(supplyDetailsCard);
 		advancedOnlyPanels.add(supplyDetailsCard);
 
-		JPanel xpDetailsCard = statsCard("XP Details");
+		JPanel xpDetailsCard = statsCard("XP Details", "xp");
 		addRow(xpDetailsCard, "detailCombatXp", "Combat XP", XP_COLOR);
 		addRow(xpDetailsCard, "detailSlayerXp", "Slayer XP", XP_COLOR);
 		for (Skill skill : PvmToolsPlugin.COMBAT_TRACKER_SKILLS)
@@ -309,7 +313,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		content.add(xpDetailsCard);
 		advancedOnlyPanels.add(xpDetailsCard);
 
-		statusCard = statsCard("Live Status");
+		statusCard = statsCard("Live Status", "live");
 		addRow(statusCard, "cannonEstimate", "Cannon ammo", MUTED_TEXT);
 		statusCardGap = Box.createVerticalStrut(8);
 		content.add(statusCardGap);
@@ -318,7 +322,7 @@ class PvmToolsStatsPanel extends PluginPanel
 
 	private void addTaskHistory(JPanel content)
 	{
-		taskHistoryCard = statsCard("Slayer Log");
+		taskHistoryCard = statsCard("Slayer Log", "slayerLog");
 		content.add(taskHistoryCard);
 	}
 
@@ -350,6 +354,10 @@ class PvmToolsStatsPanel extends PluginPanel
 			setValueColor("taskProfit", task.getNetProfit() >= 0 ? PROFIT_COLOR : COST_COLOR);
 			valueLabels.get("taskProfit").setToolTipText("Loot minus supplies from your Slayer task monsters only. Other kills count in Selected Period, not here.");
 			setValue("taskXp", formatCompactCount(task.getCombatXp() + task.getSlayerXp()));
+			long profitPerHour = perHour(task.getNetProfit(), task.getElapsedMillis());
+			setValue("taskProfitRate", formatRate(task.getNetProfit(), task.getElapsedMillis(), true));
+			setValueColor("taskProfitRate", profitPerHour >= 0 ? PROFIT_COLOR : COST_COLOR);
+			setValue("taskXpRate", formatRate(task.getCombatXp() + task.getSlayerXp(), task.getElapsedMillis(), false));
 			setValue("taskEfficiency", formatTaskEfficiency(task));
 	}
 
@@ -402,7 +410,6 @@ class PvmToolsStatsPanel extends PluginPanel
 	private void refreshTaskHistory()
 	{
 		taskHistoryCard.removeAll();
-		taskHistoryCard.add(section("Slayer Log", CARD_BACKGROUND));
 
 		List<PvmTaskHistoryEntry> history = panelSnapshot.getTaskHistory();
 		if (history.isEmpty())
@@ -460,11 +467,9 @@ class PvmToolsStatsPanel extends PluginPanel
 	{
 		PvmToolsStats stats = panelSnapshot.getStats();
 		List<PvmLootSourceStat> sources = lootSourcesForTab(stats.getCombatLootSources(), raidLootTabSelected);
-		if (raidLootTabSelected)
-		{
-			// Supplies are spent before the chest is opened, and a failed raid never gets one.
-			sources.addAll(stats.getRaidsAwaitingLoot());
-		}
+		// Supplies are spent before any loot: a failed raid never gets a chest, and some
+		// monsters are never looted. Their cost still belongs in the log.
+		sources.addAll(stats.getSourcesAwaitingLoot(raidLootTabSelected));
 		long totalKills = 0L;
 		long allDrops = 0L;
 		long countedLoot = 0L;
@@ -549,8 +554,8 @@ class PvmToolsStatsPanel extends PluginPanel
 		else if (sources.isEmpty())
 		{
 			JPanel emptyCard = statsCard("No Combat Loot Yet");
-			addPlainLine(emptyCard, "Pick up a new NPC drop to start its loot record.", MUTED_TEXT);
-			addPlainLine(emptyCard, "Only loot collected after this update appears here.", MUTED_TEXT);
+			addWrappedLine(emptyCard, "Pick up a monster's drop to start its loot record.", MUTED_TEXT);
+			addWrappedLine(emptyCard, "Supplies used on a monster show here as well.", MUTED_TEXT);
 			lootLogContent.add(emptyCard);
 		}
 		else
@@ -650,16 +655,20 @@ class PvmToolsStatsPanel extends PluginPanel
 		JPanel card = statsCard(shorten(title, 27));
 		boolean raid = PvmRaidLoot.isRaid(source.getName());
 		String level = source.getCombatLevel() > 0 ? "Level " + source.getCombatLevel() + " | " : "";
-		addPlainLine(
-			card,
-			raid && source.getDrops().isEmpty()
-				? "No chest looted yet"
-				: level + formatCount(source.getDrops().size()) + " item types",
-			MUTED_TEXT);
+		boolean awaitingLoot = source.getDrops().isEmpty();
+		String itemLine = level + formatCount(source.getDrops().size()) + " item types";
+		if (awaitingLoot)
+		{
+			itemLine = raid ? "No chest looted yet" : "No loot picked up yet";
+		}
+		addPlainLine(card, itemLine, MUTED_TEXT);
 		long countedValue = panelSnapshot.getCountedLootValue(source);
 		long profit = countedValue - source.getSupplyCostValue();
-		addStaticRow(card, "Total", formatGp(source.getTotalValue()), MUTED_TEXT);
-		addStaticRow(card, "Counted", formatGp(countedValue), PROFIT_COLOR);
+		if (!awaitingLoot)
+		{
+			addStaticRow(card, "Total", formatGp(source.getTotalValue()), MUTED_TEXT);
+			addStaticRow(card, "Counted", formatGp(countedValue), PROFIT_COLOR);
+		}
 		addStaticRow(card, "Cost", formatGp(source.getSupplyCostValue()), COST_COLOR);
 		addStaticRow(card, "Counted profit", formatSignedGp(profit), profit >= 0L ? PROFIT_COLOR : COST_COLOR);
 		if (raid && source.getKills() > 0L)
@@ -821,6 +830,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		addStaticRow(summary, "Loot", formatGp(totalLoot), PROFIT_COLOR);
 		addStaticRow(summary, "Supplies", formatGp(totalCost), COST_COLOR);
 		addStaticRow(summary, "Profit", formatSignedGp(totalProfit), totalProfit >= 0 ? PROFIT_COLOR : COST_COLOR);
+		addStaticRow(summary, "Profit / hour", formatRate(totalProfit, totalTime, true), totalProfit >= 0 ? PROFIT_COLOR : COST_COLOR);
 		addStaticRow(summary, "Combat XP", formatXp(totalCombatXp), XP_COLOR);
 		addStaticRow(summary, "Slayer XP", formatXp(totalSlayerXp), XP_COLOR);
 		addStaticRow(
@@ -857,6 +867,8 @@ class PvmToolsStatsPanel extends PluginPanel
 
 		addStaticRow(card, "Combat XP", formatCompactCount(task.getCombatXp()), XP_COLOR);
 		addStaticRow(card, "Slayer XP", formatCompactCount(task.getSlayerXp()), XP_COLOR);
+		addStaticRow(card, "Profit / hour", formatRate(task.getNetProfit(), task.getElapsedMillis(), true), task.getNetProfit() >= 0 ? PROFIT_COLOR : COST_COLOR);
+		addStaticRow(card, "XP / hour", formatRate(task.getCombatXp() + task.getSlayerXp(), task.getElapsedMillis(), false), XP_COLOR);
 		addPersonalBestComparison(card, personalBest);
 		long potions = (task.getPotionDoseCount() + 3L) / 4L;
 		addPlainLine(
@@ -993,7 +1005,10 @@ class PvmToolsStatsPanel extends PluginPanel
 
 	private void addQuickControls(JPanel content)
 	{
-		content.add(section("Quick controls"));
+		// The rows below are added to the group, so the whole section folds away as one.
+		CollapsibleCard group = new CollapsibleCard("Quick controls", "quickControls", false);
+		content.add(group);
+		content = group;
 
 		JPanel settingsRow = new JPanel(new BorderLayout());
 		settingsRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -1046,7 +1061,9 @@ class PvmToolsStatsPanel extends PluginPanel
 
 	private void addResetControls(JPanel content)
 	{
-		content.add(section("Reset stats"));
+		CollapsibleCard group = new CollapsibleCard("Reset stats", "resetStats", false);
+		content.add(group);
+		content = group;
 
 		JPanel resetCard = new JPanel(new GridLayout(3, 2, 4, 4));
 		resetCard.setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -1216,6 +1233,113 @@ class PvmToolsStatsPanel extends PluginPanel
 		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 39));
 		row.add(button, BorderLayout.CENTER);
 		return row;
+	}
+
+	private JPanel statsCard(String title, String collapseKey)
+	{
+		return new CollapsibleCard(title, collapseKey, true);
+	}
+
+	// A card that folds down to its title when the title is clicked, and stays that way
+	// between sessions. Rows are added to the card as before: they land in the body,
+	// which is the part that is hidden.
+	private final class CollapsibleCard extends JPanel
+	{
+		private final JPanel body = new JPanel();
+		private final JLabel toggle = new JLabel("", SwingConstants.RIGHT);
+		private final String collapseKey;
+		private final boolean ready;
+
+		private CollapsibleCard(String title, String collapseKey, boolean framed)
+		{
+			this.collapseKey = collapseKey;
+			Color background = framed ? CARD_BACKGROUND : ColorScheme.DARK_GRAY_COLOR;
+			setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+			setBackground(background);
+			if (framed)
+			{
+				setBorder(BorderFactory.createCompoundBorder(
+					BorderFactory.createLineBorder(ColorScheme.DARKER_GRAY_COLOR),
+					BorderFactory.createEmptyBorder(6, 7, 7, 7)));
+			}
+			setAlignmentX(CENTER_ALIGNMENT);
+			setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+
+			JLabel titleLabel = new JLabel(title, SwingConstants.CENTER);
+			titleLabel.setForeground(ColorScheme.BRAND_ORANGE);
+			titleLabel.setFont(FontManager.getRunescapeBoldFont());
+			toggle.setForeground(MUTED_TEXT);
+			toggle.setFont(FontManager.getRunescapeSmallFont());
+			toggle.setPreferredSize(new Dimension(COLLAPSE_TOGGLE_WIDTH, 14));
+
+			JPanel header = new JPanel(new BorderLayout());
+			header.setBackground(background);
+			header.setBorder(BorderFactory.createEmptyBorder(7, 0, 3, 0));
+			header.setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
+			header.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+			header.setToolTipText("Click to hide or show this section");
+			// An empty strip of the same width keeps the title centred.
+			header.add(Box.createHorizontalStrut(COLLAPSE_TOGGLE_WIDTH), BorderLayout.WEST);
+			header.add(titleLabel, BorderLayout.CENTER);
+			header.add(toggle, BorderLayout.EAST);
+			header.addMouseListener(new MouseAdapter()
+			{
+				@Override
+				public void mousePressed(MouseEvent event)
+				{
+					setCollapsed(body.isVisible());
+				}
+			});
+
+			body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+			body.setBackground(background);
+			body.setAlignmentX(CENTER_ALIGNMENT);
+			header.setAlignmentX(CENTER_ALIGNMENT);
+			add(header);
+			add(body);
+			ready = true;
+			showCollapsed(plugin.isPanelCardCollapsed(collapseKey));
+		}
+
+		@Override
+		protected void addImpl(Component component, Object constraints, int index)
+		{
+			if (ready)
+			{
+				body.add(component, constraints, index);
+			}
+			else
+			{
+				super.addImpl(component, constraints, index);
+			}
+		}
+
+		@Override
+		public void removeAll()
+		{
+			if (ready)
+			{
+				body.removeAll();
+			}
+			else
+			{
+				super.removeAll();
+			}
+		}
+
+		private void setCollapsed(boolean collapsed)
+		{
+			showCollapsed(collapsed);
+			plugin.setPanelCardCollapsed(collapseKey, collapsed);
+			revalidate();
+			repaint();
+		}
+
+		private void showCollapsed(boolean collapsed)
+		{
+			body.setVisible(!collapsed);
+			toggle.setText(collapsed ? "show" : "hide");
+		}
 	}
 
 	private JPanel statsCard(String title)
@@ -1677,6 +1801,26 @@ class PvmToolsStatsPanel extends PluginPanel
 	{
 		String prefix = value > 0 ? "+" : value < 0 ? "-" : "";
 		return prefix + QuantityFormatter.quantityToStackSize(Math.abs(value)) + " gp";
+	}
+
+	// A rate over less than a minute swings too wildly to mean anything.
+	static long perHour(long amount, long elapsedMillis)
+	{
+		if (elapsedMillis < 60_000L)
+		{
+			return 0L;
+		}
+		return Math.round(amount * (3_600_000d / elapsedMillis));
+	}
+
+	private String formatRate(long amount, long elapsedMillis, boolean signed)
+	{
+		if (elapsedMillis < 60_000L)
+		{
+			return "-";
+		}
+		long rate = perHour(amount, elapsedMillis);
+		return signed ? formatSignedGpShort(rate) : formatCompactCount(rate);
 	}
 
 	private String formatSignedGpShort(long value)
