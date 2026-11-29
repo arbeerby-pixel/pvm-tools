@@ -244,7 +244,7 @@ public class PvmToolsPlugin extends Plugin
 		"Raid rewards are tracked: Chambers of Xeric, Theatre of Blood and Tombs of Amascut have their own Raids tab in the Combat Loot Log.",
 		"Slayer bosses count on your task: Cerberus, Kraken, Vorkath, Abyssal Sire, Grotesque Guardians, both Royal Titans and more.",
 		"Loot that goes into any container, such as a rune pouch, gem bag or reagent pouch, is counted.",
-		"Barrage and burst tasks: loot goes to the monster you killed, not to Death Spawns.",
+		"Barrage loot goes to the monster you killed, not Death Spawns.",
 		"Screen warnings flash a red border at the edge, so you can always see the game.",
 		"Sanguinesti casts count two blood runes per charge, and granite cannonballs are priced as granite.",
 		"Superior Slayer alerts no longer suggest a prayer, and loot click-through is always off in the Wilderness and on PvP worlds.",
@@ -956,6 +956,8 @@ public class PvmToolsPlugin extends Plugin
 		{
 			// Leaving the reward room is what makes the next chest a new one.
 			raidChestRecorded = false;
+			// A teleport clears the ground around the player; that is not a pickup.
+			pendingGroundItemPickups.forEach(PendingGroundItemPickup::cancelContainerCheck);
 		}
 		if (event.getGameState() == GameState.LOGGED_IN)
 		{
@@ -1189,6 +1191,18 @@ public class PvmToolsPlugin extends Plugin
 
 		// The chest can be opened again before leaving, and must count once.
 		raidChestRecorded = recordRaidChestLoot(raidName, client.getItemContainer(PvmRaidLoot.rewardChest(raidName)));
+	}
+
+	private String currentRaidName()
+	{
+		if (!isLoggedIn())
+		{
+			return null;
+		}
+		return PvmRaidLoot.raidInProgress(
+			client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON),
+			client.getVarbitValue(VarbitID.TOB_CLIENT_PARTYSTATUS),
+			client.getVarbitValue(VarbitID.TOA_CLIENT_PARTYSTATUS));
 	}
 
 	private boolean recordRaidChestLoot(String raidName, ItemContainer chest)
@@ -4095,8 +4109,30 @@ public class PvmToolsPlugin extends Plugin
 		}
 
 		// Covers monsters named after the task, also when RuneLite cannot list the targets.
-		// Boss tasks are saved with an article, such as "The Giant Mole".
-		return name.contains(task.replaceFirst("^the ", "").replaceAll("s$", ""));
+		// Boss tasks are saved with an article, such as "The Giant Mole". The task has to
+		// match whole words, or "Ents" would claim a Tormented Demon and "Rats" a Pirate.
+		// The name is tried as saved too, since "Cerberus" is not a plural.
+		String plain = task.replaceFirst("^the ", "");
+		return containsWords(name, plain) || containsWords(name, plain.replaceAll("s$", ""));
+	}
+
+	private static boolean containsWords(String text, String words)
+	{
+		if (words.isEmpty())
+		{
+			return false;
+		}
+		for (int index = text.indexOf(words); index >= 0; index = text.indexOf(words, index + 1))
+		{
+			int end = index + words.length();
+			boolean startsWord = index == 0 || !Character.isLetter(text.charAt(index - 1));
+			boolean endsWord = end == text.length() || !Character.isLetter(text.charAt(end));
+			if (startsWord && endsWord)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private void syncSlayerTaskTargetNames()
@@ -4125,13 +4161,18 @@ public class PvmToolsPlugin extends Plugin
 			resumeCurrentSlayerTaskTimer();
 			addCurrentTaskSupplyCost(value, count, type);
 		}
-		boolean attributeToCombatSource = isCombatSourceActive();
+		// Inside a raid the supplies belong to the raid, whose loot comes from one chest at
+		// the end, not to whichever boss is being fought when a dose is drunk.
+		String raidName = currentRaidName();
+		boolean attributeToCombatSource = raidName != null || isCombatSourceActive();
+		String costSourceName = raidName != null ? raidName : activeCombatLootSourceName;
+		int costSourceLevel = raidName != null ? 0 : activeCombatLootSourceLevel;
 		for (PvmToolsStatsPeriod period : PvmToolsStatsPeriod.values())
 		{
 			getStats(period).addSupplyCost(value, count, type);
 			if (attributeToCombatSource)
 			{
-				getStats(period).addCombatSupplyCost(activeCombatLootSourceName, activeCombatLootSourceLevel, Math.max(0L, value));
+				getStats(period).addCombatSupplyCost(costSourceName, costSourceLevel, Math.max(0L, value));
 			}
 			persistStatsValue(period);
 		}
@@ -8184,6 +8225,11 @@ public class PvmToolsPlugin extends Plugin
 		private int getRemovedDistance()
 		{
 			return removedDistance;
+		}
+
+		private void cancelContainerCheck()
+		{
+			containerCheckPending = false;
 		}
 
 		// True once per removal that may be a container pickup.

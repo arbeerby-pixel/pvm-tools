@@ -75,6 +75,21 @@ public class PvmSlayerTaskAttributionTest
 	}
 
 	@Test
+	public void taskNameMatchesWholeWordsOnly()
+	{
+		Set<String> noTargets = Collections.emptySet();
+		assertFalse(PvmToolsPlugin.isSlayerTaskTarget("Tormented Demon", "Ents", noTargets));
+		assertFalse(PvmToolsPlugin.isSlayerTaskTarget("Pirate", "Rats", noTargets));
+		assertFalse(PvmToolsPlugin.isSlayerTaskTarget("Hobgoblin", "Goblins", noTargets));
+		assertFalse(PvmToolsPlugin.isSlayerTaskTarget("Lizardman shaman", "Lizards", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Ent", "Ents", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Giant rat", "Rats", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Kalphite Queen", "Kalphites", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("TzHaar-Ket", "Tzhaar", noTargets));
+		assertTrue(PvmToolsPlugin.isSlayerTaskTarget("Thermonuclear smoke devil", "Smoke devils", noTargets));
+	}
+
+	@Test
 	public void missingSourceOrTaskCountsForNothing()
 	{
 		Set<String> targets = Set.of("greater demon");

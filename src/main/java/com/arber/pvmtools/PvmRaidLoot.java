@@ -49,6 +49,24 @@ final class PvmRaidLoot
 		return null;
 	}
 
+	// The party status varbits read 2 inside the raid and 3 when dead and watching.
+	static String raidInProgress(int chambersInDungeon, int theatrePartyStatus, int tombsPartyStatus)
+	{
+		if (chambersInDungeon > 0)
+		{
+			return CHAMBERS_OF_XERIC;
+		}
+		if (theatrePartyStatus >= 2)
+		{
+			return THEATRE_OF_BLOOD;
+		}
+		if (tombsPartyStatus >= 2)
+		{
+			return TOMBS_OF_AMASCUT;
+		}
+		return null;
+	}
+
 	static boolean isRaid(String sourceName)
 	{
 		return CHAMBERS_OF_XERIC.equalsIgnoreCase(sourceName)

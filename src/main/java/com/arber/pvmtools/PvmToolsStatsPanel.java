@@ -572,7 +572,7 @@ class PvmToolsStatsPanel extends PluginPanel
 	{
 		JPanel row = new JPanel(new GridLayout(1, 2, 4, 0));
 		row.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		row.setBorder(BorderFactory.createEmptyBorder(4, 28, 2, 28));
+		row.setBorder(BorderFactory.createEmptyBorder(4, 8, 2, 8));
 		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
 		row.add(lootLogTabButton("Monsters", false));
 		row.add(lootLogTabButton("Raids", true));

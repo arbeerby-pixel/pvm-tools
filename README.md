@@ -17,7 +17,7 @@ PvM Toolkit turns combat drops and supplies into a clear answer to one question:
 
 - Combat Loot Log groups confirmed pickups and supply costs by monster or boss.
 - Each source shows kills, item icons, loot, cost, profit, and last activity.
-- Raid rewards from Chambers of Xeric, Theatre of Blood and Tombs of Amascut are recorded when you open the reward chest, and have their own Raids tab in the Combat Loot Log.
+- Raid rewards from Chambers of Xeric, Theatre of Blood and Tombs of Amascut are recorded when you open the reward chest, and have their own Raids tab in the Combat Loot Log. Supplies used inside a raid are charged to that raid.
 - Click an item to exclude or include it for that monster's counted profit.
 - Loot is counted only after a confirmed pickup; stacks retain their full quantity and value.
 - Server-reported rewards that go directly to inventory are counted after a short grace period, while ground drops still require pickup confirmation. Pickups that go straight into a container such as a looting bag, rune pouch, gem bag or reagent pouch are counted too.

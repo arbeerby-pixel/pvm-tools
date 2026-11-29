@@ -211,6 +211,18 @@ public class PvmPreviewRenderTest
 	}
 
 	@Test
+	public void raidLootLogView() throws Exception
+	{
+		Assume.assumeTrue(System.getenv("PVM_PREVIEW_DIR") != null);
+		ensureLookAndFeel();
+		PanelFixture fixture = new PanelFixture(richSample(), ToolkitPanelMode.ADVANCED, true);
+		fixture.click(PvmToolsStatsPeriod.ALL_TIME.getDisplayName());
+		fixture.click("Open Combat Loot Log");
+		fixture.click("Raids");
+		fixture.write("panel-lootlog-raids");
+	}
+
+	@Test
 	public void slayerLogView() throws Exception
 	{
 		Assume.assumeTrue(System.getenv("PVM_PREVIEW_DIR") != null);
@@ -1200,6 +1212,12 @@ public class PvmPreviewRenderTest
 		long firstAbyssalTaskFinished = now - Duration.ofDays(6).plusMinutes(56).toMillis();
 		PvmToolsStats stats = new PvmToolsStats("all");
 
+		kills(stats, "Theatre of Blood", 0, 14, now - Duration.ofHours(5).toMillis(),
+			drop(BLOOD_RUNE, 350, 372, 1, 0),
+			drop(BATTLESTAFF, 15, 7_912, 2, 0),
+			drop(RUNE_PLATEBODY, 4, 38_417, 3, 0),
+			drop(ABYSSAL_WHIP, 1, 1_420_000, 14, 0));
+		stats.addCombatSupplyCost("Theatre of Blood", 0, 2_310_000L);
 		// Recent kills, as the Combat Loot Log records them: every kill is one addCombatLoot call.
 		kills(stats, "Greater demon", 92, 11, now - 20_000L,
 			drop(VILE_ASHES, 1, 2_104, 1, 0),

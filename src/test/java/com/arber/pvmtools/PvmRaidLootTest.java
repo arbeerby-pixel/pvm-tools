@@ -33,6 +33,32 @@ public class PvmRaidLootTest
 	}
 
 	@Test
+	public void suppliesBelongToTheRaidOnlyWhileInsideIt()
+	{
+		assertNull(PvmRaidLoot.raidInProgress(0, 0, 0));
+		assertNull(PvmRaidLoot.raidInProgress(0, 1, 1));
+		assertEquals("Chambers of Xeric", PvmRaidLoot.raidInProgress(1, 0, 0));
+		assertEquals("Theatre of Blood", PvmRaidLoot.raidInProgress(0, 2, 0));
+		assertEquals("Theatre of Blood", PvmRaidLoot.raidInProgress(0, 3, 0));
+		assertEquals("Tombs of Amascut", PvmRaidLoot.raidInProgress(0, 0, 2));
+	}
+
+	@Test
+	public void raidSuppliesWaitForTheChestAndThenShowOnTheRaid()
+	{
+		PvmToolsStats stats = new PvmToolsStats("all");
+		stats.addCombatSupplyCost("Theatre of Blood", 0, 250_000L);
+		assertTrue(stats.getCombatLootSources().isEmpty());
+
+		stats.addCombatLoot("Theatre of Blood", 0, List.of(new PvmDropStat(4151, 1, 1_400_000L, 1L)), 1_000L);
+
+		PvmLootSourceStat raid = stats.getCombatLootSources().get(0);
+		assertEquals(1L, raid.getKills());
+		assertEquals(250_000L, raid.getSupplyCostValue());
+		assertEquals(1_400_000L, raid.getTotalValue());
+	}
+
+	@Test
 	public void lootLogTabsSplitRaidsFromMonsters()
 	{
 		List<PvmLootSourceStat> sources = List.of(
