@@ -6,6 +6,8 @@ import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
 import java.awt.GridLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -22,6 +24,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -32,6 +35,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.ToolTipManager;
 import net.runelite.api.ItemID;
 import net.runelite.api.Skill;
@@ -65,6 +69,8 @@ class PvmToolsStatsPanel extends PluginPanel
 	private static final int MIN_ITEM_NAME_LENGTH = 6;
 	private static final String SUPPLY_USED_SUFFIX = "Used";
 	private static final int COLLAPSE_TOGGLE_WIDTH = 28;
+	private static final String COPY_LINK_TEXT = "Copy summary";
+	private static final String SUMMARY_SIGNATURE = " (PvM Toolkit)";
 	private static final DateTimeFormatter TASK_DATE_FORMATTER = DateTimeFormatter
 		.ofPattern("dd MMM yyyy, HH:mm", Locale.ENGLISH)
 		.withZone(ZoneId.systemDefault());
@@ -88,6 +94,7 @@ class PvmToolsStatsPanel extends PluginPanel
 	private JLabel dropThresholdLabel;
 	private JPanel taskTiles;
 	private JPanel taskEfficiencyStrip;
+	private JPanel taskCopyLink;
 	private JPanel deathFeesStrip;
 	private JPanel statusCard;
 	private Component statusCardGap;
@@ -225,6 +232,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		addStatTile(taskTiles, "taskXpRate", "XP / hour", XP_COLOR);
 		taskCard.add(taskTiles);
 		taskEfficiencyStrip = addInfoStrip(taskCard, "taskEfficiency", "Efficiency", MUTED_TEXT);
+		taskCopyLink = addCopyLink(taskCard, () -> taskSummaryText(panelSnapshot.getCurrentTask()));
 		content.add(taskCard);
 	}
 
@@ -269,6 +277,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		chatTabScopeLabel.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
 		chatTabScopeRow = centeredRow(chatTabScopeLabel, summaryCard.getBackground());
 		summaryCard.add(chatTabScopeRow);
+		addCopyLink(summaryCard, this::periodSummaryText);
 		content.add(summaryCard);
 
 		JPanel dropHighlightsCard = statsCard("Drop Highlights", "drops");
@@ -341,6 +350,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		PvmTaskSnapshot task = panelSnapshot.getCurrentTask();
 		taskTiles.setVisible(task.isActive());
 		taskEfficiencyStrip.setVisible(task.isActive());
+		taskCopyLink.setVisible(task.isActive());
 		if (!task.isActive())
 		{
 			setValue("taskName", "No active task");
@@ -689,6 +699,7 @@ class PvmToolsStatsPanel extends PluginPanel
 			itemGrid.add(combatLootItemCell(source, drop));
 		}
 		card.add(itemGrid);
+		addCopyLink(card, () -> sourceSummaryText(source));
 		return card;
 	}
 
@@ -879,6 +890,7 @@ class PvmToolsStatsPanel extends PluginPanel
 			card,
 			"Runes " + formatCount(task.getRuneCount()) + " | Ammo " + formatCount(task.getAmmoCount()) + " | Scales " + formatCount(task.getZulrahScaleCount()),
 			MUTED_TEXT);
+		addCopyLink(card, () -> taskSummaryText(task));
 		return card;
 	}
 
@@ -1594,6 +1606,90 @@ class PvmToolsStatsPanel extends PluginPanel
 		row.add(label, BorderLayout.CENTER);
 		row.add(value, BorderLayout.EAST);
 		parent.add(row);
+	}
+
+	// A small text link that copies a one-line summary, ready to paste into Discord.
+	private JPanel addCopyLink(JPanel parent, Supplier<String> summary)
+	{
+		JLabel link = new JLabel(COPY_LINK_TEXT, SwingConstants.CENTER);
+		link.setForeground(MUTED_TEXT);
+		link.setFont(FontManager.getRunescapeSmallFont());
+		link.setBorder(BorderFactory.createEmptyBorder(4, 0, 1, 0));
+		link.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		link.setToolTipText("Copy these numbers as one line of text, for Discord or a clan chat.");
+		link.addMouseListener(new MouseAdapter()
+		{
+			@Override
+			public void mousePressed(MouseEvent event)
+			{
+				String result;
+				try
+				{
+					Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(summary.get()), null);
+					result = "Copied";
+				}
+				catch (RuntimeException e)
+				{
+					// The clipboard can be busy or missing; the panel must not break over it.
+					result = "Could not copy";
+				}
+				link.setText(result);
+				Timer restore = new Timer(1500, done -> link.setText(COPY_LINK_TEXT));
+				restore.setRepeats(false);
+				restore.start();
+			}
+		});
+		JPanel row = centeredRow(link, parent.getBackground());
+		parent.add(row);
+		return row;
+	}
+
+	String taskSummaryText(PvmTaskSnapshot task)
+	{
+		return "**" + task.getName() + "** Slayer task: "
+			+ formatTaskProgressCompact(task) + " kills in " + formatDurationCompact(task.getElapsedMillis())
+			+ " | Loot " + formatGp(task.getLootValue())
+			+ " | Supplies " + formatGp(task.getSupplyCostValue())
+			+ " | Profit " + formatSignedGp(task.getNetProfit())
+			+ " (" + formatRate(task.getNetProfit(), task.getElapsedMillis(), true) + " per hour)"
+			+ " | XP " + formatCompactCount(task.getCombatXp() + task.getSlayerXp())
+			+ SUMMARY_SIGNATURE;
+	}
+
+	String sourceSummaryText(PvmLootSourceStat source)
+	{
+		boolean raid = PvmRaidLoot.isRaid(source.getName());
+		long counted = panelSnapshot.getCountedLootValue(source);
+		long profit = counted - source.getSupplyCostValue();
+		StringBuilder text = new StringBuilder("**" + source.getName() + "**");
+		if (source.getKills() > 0L)
+		{
+			String unit = raid ? " raid" : " kill";
+			text.append(" x ").append(formatCount(source.getKills())).append(unit).append(source.getKills() == 1L ? "" : "s");
+		}
+		text.append(": Loot ").append(formatGp(counted))
+			.append(" | Supplies ").append(formatGp(source.getSupplyCostValue()))
+			.append(" | Profit ").append(formatSignedGp(profit));
+		if (source.getKills() > 0L)
+		{
+			text.append(" (").append(formatSignedGp(profit / source.getKills())).append(raid ? " per raid)" : " per kill)");
+		}
+		return text.append(SUMMARY_SIGNATURE).toString();
+	}
+
+	String periodSummaryText()
+	{
+		PvmToolsStats stats = panelSnapshot.getStats();
+		StringBuilder text = new StringBuilder("**" + panelSnapshot.getPeriod().getDisplayName() + "**")
+			.append(": Loot ").append(formatGp(stats.getLootValue()))
+			.append(" | Supplies ").append(formatGp(stats.getSupplyCostValue()));
+		if (stats.getDeathFeesValue() > 0L)
+		{
+			text.append(" | Death fees ").append(formatGp(stats.getDeathFeesValue()));
+		}
+		return text.append(" | Net profit ").append(formatSignedGp(stats.getNetProfit()))
+			.append(" | XP ").append(formatXp(stats.getCombatXp() + stats.getSlayerXp()))
+			.append(SUMMARY_SIGNATURE).toString();
 	}
 
 	// A sentence too long for one line of the side panel.

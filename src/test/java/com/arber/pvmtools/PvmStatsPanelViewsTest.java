@@ -98,6 +98,31 @@ public class PvmStatsPanelViewsTest
 		}
 	}
 
+
+	@Test
+	public void copiedSummariesCarryTheNumbersShownOnTheCards() throws Exception
+	{
+		Fixture fixture = new Fixture();
+		PvmToolsStats stats = new PvmToolsStats("all");
+		stats.addCombatLoot("Theatre of Blood", 0, List.of(new PvmDropStat(WHIP, 1, 1_400_000L, 1L)), 1_000L, true);
+		stats.addCombatLoot("Theatre of Blood", 0, List.of(new PvmDropStat(WHIP, 1, 1_400_000L, 1L)), 2_000L, true);
+		stats.addCombatSupplyCost("Theatre of Blood", 0, 400_000L);
+		stats.addCombatSupplyCost("Abyssal Sire", 350, 50_000L);
+		fixture.show(stats, Set.of());
+
+		String raid = fixture.panel.sourceSummaryText(stats.getCombatLootSources().get(0));
+		assertTrue(raid, raid.startsWith("**Theatre of Blood** x 2 raids: Loot 2.8M gp | Supplies 400K gp | Profit +2.4M gp"));
+		assertTrue(raid, raid.endsWith("(+1.2M gp per raid) (PvM Toolkit)"));
+
+		String unlooted = fixture.panel.sourceSummaryText(stats.getSourcesAwaitingLoot(false).get(0));
+		assertTrue(unlooted, unlooted.startsWith("**Abyssal Sire**: Loot 0 gp | Supplies 50K gp | Profit -50K gp"));
+
+		PvmTaskSnapshot task = new PvmTaskSnapshot("Greater demons", "Catacombs of Kourend", 0, 180, 1_000L, 3_600_000L,
+			500_000L, 100_000L, 90_000L, 30_000L, 8L, 4L, 0L, 0L, 0L, 0L);
+		String taskText = fixture.panel.taskSummaryText(task);
+		assertTrue(taskText, taskText.startsWith("**Greater demons** Slayer task: "));
+		assertTrue(taskText, taskText.contains("Profit +400K gp (+400K per hour)"));
+	}
 	@Test
 	public void slayerLogShowsLocationAndDateOnSeparateLines() throws Exception
 	{
