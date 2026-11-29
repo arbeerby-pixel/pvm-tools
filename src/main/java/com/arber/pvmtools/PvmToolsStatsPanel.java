@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.FontMetrics;
 import java.awt.GridLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -58,7 +59,10 @@ class PvmToolsStatsPanel extends PluginPanel
 	private static final int TOOLTIP_RESHOW_DELAY_MILLIS = 40;
 	private static final int TASK_LOG_PAGE_SIZE = 20;
 	private static final int LOOT_LOG_PAGE_SIZE = 10;
-	private static final int DROP_HIGHLIGHT_NAME_LENGTH = 12;
+	// Width of one text line inside a card at the side panel's fixed 225 px.
+	private static final int CARD_TEXT_WIDTH = 184;
+	private static final int MIN_ITEM_NAME_LENGTH = 6;
+	private static final String SUPPLY_USED_SUFFIX = "Used";
 	private static final DateTimeFormatter TASK_DATE_FORMATTER = DateTimeFormatter
 		.ofPattern("dd MMM yyyy, HH:mm", Locale.ENGLISH)
 		.withZone(ZoneId.systemDefault());
@@ -281,12 +285,12 @@ class PvmToolsStatsPanel extends PluginPanel
 		content.add(dropHighlightsCard);
 
 		JPanel supplyDetailsCard = statsCard("Supply Details");
-		addRow(supplyDetailsCard, "detailPotions", "Potions", COST_COLOR);
-		addRow(supplyDetailsCard, "detailFood", "Food", COST_COLOR);
-		addRow(supplyDetailsCard, "detailCannonballs", "Cannonballs", COST_COLOR);
-		addRow(supplyDetailsCard, "detailRunes", "Runes & tablets", COST_COLOR);
-		addRow(supplyDetailsCard, "detailAmmo", "Ammo", COST_COLOR);
-		addRow(supplyDetailsCard, "detailZulrahScales", "Zulrah scales", COST_COLOR);
+		addSupplyRow(supplyDetailsCard, "detailPotions", "Potions");
+		addSupplyRow(supplyDetailsCard, "detailFood", "Food");
+		addSupplyRow(supplyDetailsCard, "detailCannonballs", "Cannonballs");
+		addSupplyRow(supplyDetailsCard, "detailRunes", "Runes & tablets");
+		addSupplyRow(supplyDetailsCard, "detailAmmo", "Ammo");
+		addSupplyRow(supplyDetailsCard, "detailZulrahScales", "Zulrah scales");
 		historicalSupplyRow = addRow(supplyDetailsCard, "detailHistoricalSupplies", "Older supplies", COST_COLOR);
 		historicalSupplyRow.setToolTipText("Saved supply costs recovered from the chat tracker; category details were not recorded.");
 		historicalSupplyRow.setVisible(false);
@@ -366,17 +370,17 @@ class PvmToolsStatsPanel extends PluginPanel
 		refreshTopPeriodSkill(stats);
 		long potions = (stats.getPotionDoseCount() + 3L) / 4L;
 		setValue("periodSupplyMix", "Pots " + formatCount(potions) + " | Food " + formatCount(stats.getFoodCount()) + " | Balls " + formatCount(stats.getCannonballCount()));
-		setValue("periodAmmoMix", "Runes " + formatCount(stats.getRuneCount()) + " | Ammo " + formatCount(stats.getAmmoCount()) + " | Scales " + formatCount(stats.getZulrahScaleCount()));
-		setValue("dropMostCommon", formatMostPicked(stats.getMostCommonDrop()));
-		setValue("dropMostValuable", formatDropHighlight(stats.getMostValuableDrop()));
-		setValue("dropBestPickup", formatDropHighlight(stats.getBestPickup()));
+		setValue("periodAmmoMix", formatAmmoMix(stats));
+		setValue("dropMostCommon", formatMostPicked("dropMostCommon", stats.getMostCommonDrop()));
+		setValue("dropMostValuable", formatDropHighlight("dropMostValuable", stats.getMostValuableDrop()));
+		setValue("dropBestPickup", formatDropHighlight("dropBestPickup", stats.getBestPickup()));
 		setValue("dropUnique", formatCount(stats.getUniqueDropCount()) + " item types");
-		setValue("detailPotions", formatSupplyDetail(stats.getPotionSupplyCostValue(), potions));
-		setValue("detailFood", formatSupplyDetail(stats.getFoodSupplyCostValue(), stats.getFoodCount()));
-		setValue("detailCannonballs", formatSupplyDetail(stats.getCannonballSupplyCostValue(), stats.getCannonballCount()));
-		setValue("detailRunes", formatSupplyDetail(stats.getRuneSupplyCostValue(), stats.getRuneCount()));
-		setValue("detailAmmo", formatSupplyDetail(stats.getAmmoSupplyCostValue(), stats.getAmmoCount()));
-		setValue("detailZulrahScales", formatSupplyDetail(stats.getZulrahScaleSupplyCostValue(), stats.getZulrahScaleCount()));
+		setSupplyDetail("detailPotions", stats.getPotionSupplyCostValue(), potions, "potions");
+		setSupplyDetail("detailFood", stats.getFoodSupplyCostValue(), stats.getFoodCount(), "eaten");
+		setSupplyDetail("detailCannonballs", stats.getCannonballSupplyCostValue(), stats.getCannonballCount(), "fired");
+		setSupplyDetail("detailRunes", stats.getRuneSupplyCostValue(), stats.getRuneCount(), "used");
+		setSupplyDetail("detailAmmo", stats.getAmmoSupplyCostValue(), stats.getAmmoCount(), "used");
+		setSupplyDetail("detailZulrahScales", stats.getZulrahScaleSupplyCostValue(), stats.getZulrahScaleCount(), "used");
 		long historicalSupplyCost = stats.getOtherHistoricalSupplyCostValue();
 		historicalSupplyRow.setVisible(historicalSupplyCost > 0L);
 		setValue("detailHistoricalSupplies", formatGp(historicalSupplyCost));
@@ -886,7 +890,7 @@ class PvmToolsStatsPanel extends PluginPanel
 			EnumSet<PvmTaskPersonalBest.Metric> newRecords = personalBest.getNewRecords(entry);
 			if (!newRecords.isEmpty())
 			{
-				text = "NEW PB  |  " + formatRecordMetrics(newRecords);
+				text = formatRecordBadge("NEW PB", newRecords);
 			}
 			else
 			{
@@ -896,7 +900,7 @@ class PvmToolsStatsPanel extends PluginPanel
 				{
 					return;
 				}
-				text = "PB  |  " + formatRecordMetrics(currentRecords);
+				text = formatRecordBadge("PB", currentRecords);
 			}
 		}
 
@@ -993,7 +997,7 @@ class PvmToolsStatsPanel extends PluginPanel
 
 		JPanel settingsRow = new JPanel(new BorderLayout());
 		settingsRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		settingsRow.setBorder(BorderFactory.createEmptyBorder(0, 40, 7, 40));
+		settingsRow.setBorder(BorderFactory.createEmptyBorder(0, 16, 7, 16));
 		settingsRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
 		JButton settingsButton = new JButton("How to open settings");
 		settingsButton.setFocusable(false);
@@ -1010,7 +1014,7 @@ class PvmToolsStatsPanel extends PluginPanel
 
 		JPanel discordRow = new JPanel(new BorderLayout());
 		discordRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		discordRow.setBorder(BorderFactory.createEmptyBorder(0, 40, 9, 40));
+		discordRow.setBorder(BorderFactory.createEmptyBorder(0, 16, 9, 16));
 		discordRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
 		JButton discordButton = new JButton("Join Discord");
 		discordButton.setFocusable(false);
@@ -1393,6 +1397,39 @@ class PvmToolsStatsPanel extends PluginPanel
 		return strip;
 	}
 
+	// A supply has a cost and a count. Side by side they are wider than the panel, so the
+	// count goes on a small line under the cost.
+	private void addSupplyRow(JPanel parent, String key, String labelText)
+	{
+		JPanel row = new JPanel(new BorderLayout(8, 0));
+		row.setBackground(parent.getBackground());
+		row.setBorder(BorderFactory.createEmptyBorder(2, 0, 3, 0));
+		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+
+		JLabel label = new JLabel(labelText, SwingConstants.LEFT);
+		label.setForeground(ColorScheme.TEXT_COLOR);
+
+		JPanel values = new JPanel();
+		values.setLayout(new BoxLayout(values, BoxLayout.Y_AXIS));
+		values.setBackground(parent.getBackground());
+		JLabel cost = new JLabel("0", SwingConstants.RIGHT);
+		cost.setForeground(COST_COLOR);
+		cost.setFont(FontManager.getDefaultBoldFont());
+		cost.setAlignmentX(RIGHT_ALIGNMENT);
+		JLabel used = new JLabel("0", SwingConstants.RIGHT);
+		used.setForeground(MUTED_TEXT);
+		used.setFont(FontManager.getRunescapeSmallFont());
+		used.setAlignmentX(RIGHT_ALIGNMENT);
+		values.add(cost);
+		values.add(used);
+		valueLabels.put(key, cost);
+		valueLabels.put(key + SUPPLY_USED_SUFFIX, used);
+
+		row.add(label, BorderLayout.CENTER);
+		row.add(values, BorderLayout.EAST);
+		parent.add(row);
+	}
+
 	private JPanel addRow(JPanel parent, String key, String labelText, Color valueColor)
 	{
 		JPanel row = new JPanel(new BorderLayout(8, 0));
@@ -1407,7 +1444,9 @@ class PvmToolsStatsPanel extends PluginPanel
 		value.setFont(FontManager.getDefaultBoldFont());
 		valueLabels.put(key, value);
 
-		row.add(label, BorderLayout.WEST);
+		// In the centre the label takes what is left and is cut short; at the edge it would
+		// keep its full width and run into the value.
+		row.add(label, BorderLayout.CENTER);
 		row.add(value, BorderLayout.EAST);
 		parent.add(row);
 		return row;
@@ -1426,7 +1465,9 @@ class PvmToolsStatsPanel extends PluginPanel
 		value.setForeground(valueColor);
 		value.setFont(FontManager.getDefaultBoldFont());
 
-		row.add(label, BorderLayout.WEST);
+		// In the centre the label takes what is left and is cut short; at the edge it would
+		// keep its full width and run into the value.
+		row.add(label, BorderLayout.CENTER);
 		row.add(value, BorderLayout.EAST);
 		parent.add(row);
 	}
@@ -1496,6 +1537,19 @@ class PvmToolsStatsPanel extends PluginPanel
 		long breakEven = task.getSupplyCostValue() - task.getLootValue();
 		String breakEvenText = breakEven > 0 ? formatCompactCount(breakEven) + " to break even" : "profitable";
 		return formatSignedGpShort(profitPerKill) + "/kill | " + breakEvenText;
+	}
+
+	// The bold badge has room for about two records in the long form.
+	private String formatRecordBadge(String prefix, EnumSet<PvmTaskPersonalBest.Metric> metrics)
+	{
+		String names = formatRecordMetrics(metrics);
+		return firstThatFits(
+			getFontMetrics(FontManager.getRunescapeBoldFont()),
+			CARD_TEXT_WIDTH - 8,
+			prefix + "  |  " + names,
+			prefix + ": " + names.replace(" / ", ", "),
+			prefix + ": " + names.replace(" / ", "/"),
+			prefix + " x" + metrics.size());
 	}
 
 	private String formatRecordMetrics(EnumSet<PvmTaskPersonalBest.Metric> metrics)
@@ -1631,12 +1685,70 @@ class PvmToolsStatsPanel extends PluginPanel
 		return prefix + QuantityFormatter.quantityToStackSize(Math.abs(value));
 	}
 
-	private String formatSupplyDetail(long value, long count)
+	// Zulrah scales are left out when none were used, and shortened when the line is full.
+	private String formatAmmoMix(PvmToolsStats stats)
 	{
-		return formatGpShort(value) + " gp / " + formatCompactCount(count);
+		String runesAndAmmo = "Runes " + formatCount(stats.getRuneCount()) + " | Ammo " + formatCount(stats.getAmmoCount());
+		if (stats.getZulrahScaleCount() <= 0L)
+		{
+			return runesAndAmmo;
+		}
+
+		String scales = formatCount(stats.getZulrahScaleCount());
+		JLabel label = valueLabels.get("periodAmmoMix");
+		if (label == null)
+		{
+			return runesAndAmmo + " | Scales " + scales;
+		}
+		return firstThatFits(
+			label.getFontMetrics(label.getFont()),
+			CARD_TEXT_WIDTH,
+			runesAndAmmo + " | Scales " + scales,
+			runesAndAmmo + " | Sc. " + scales,
+			"R " + formatCount(stats.getRuneCount()) + " | A " + formatCount(stats.getAmmoCount()) + " | Sc. " + scales);
 	}
 
-	private String formatDropHighlight(PvmDropStat drop)
+	private void setSupplyDetail(String key, long value, long count, String unit)
+	{
+		setValue(key, formatGpShort(value) + " gp");
+		setValue(key + SUPPLY_USED_SUFFIX, formatCompactCount(count) + " " + unit);
+	}
+
+	// The first text that fits the width is used; the last is the fallback.
+	static String firstThatFits(FontMetrics metrics, int width, String... candidates)
+	{
+		for (String candidate : candidates)
+		{
+			if (metrics.stringWidth(candidate) <= width)
+			{
+				return candidate;
+			}
+		}
+		return candidates[candidates.length - 1];
+	}
+
+	// Keeps as much of the item name as the line has room for, instead of a fixed length.
+	private String fitItemLine(String key, String itemName, String rest)
+	{
+		JLabel label = valueLabels.get(key);
+		if (label == null)
+		{
+			return shorten(itemName, MIN_ITEM_NAME_LENGTH) + rest;
+		}
+
+		FontMetrics metrics = label.getFontMetrics(label.getFont());
+		for (int length = itemName.length(); length > MIN_ITEM_NAME_LENGTH; length--)
+		{
+			String text = shorten(itemName, length) + rest;
+			if (metrics.stringWidth(text) <= CARD_TEXT_WIDTH)
+			{
+				return text;
+			}
+		}
+		return shorten(itemName, MIN_ITEM_NAME_LENGTH) + rest;
+	}
+
+	private String formatDropHighlight(String key, PvmDropStat drop)
 	{
 		if (drop == null)
 		{
@@ -1647,11 +1759,13 @@ class PvmToolsStatsPanel extends PluginPanel
 			return formatCoinDrop(drop);
 		}
 
-		String itemName = shorten(plugin.getItemDisplayName(drop.getItemId()), DROP_HIGHLIGHT_NAME_LENGTH);
-		return itemName + " | " + formatCount(drop.getQuantity()) + "x | " + formatGpShort(drop.getValue()) + " gp";
+		return fitItemLine(
+			key,
+			plugin.getItemDisplayName(drop.getItemId()),
+			" | " + formatCount(drop.getQuantity()) + "x | " + formatGpShort(drop.getValue()) + " gp");
 	}
 
-	private String formatMostPicked(PvmDropStat drop)
+	private String formatMostPicked(String key, PvmDropStat drop)
 	{
 		if (drop == null)
 		{
@@ -1662,9 +1776,11 @@ class PvmToolsStatsPanel extends PluginPanel
 			return formatCoinDrop(drop);
 		}
 
-		String itemName = shorten(plugin.getItemDisplayName(drop.getItemId()), DROP_HIGHLIGHT_NAME_LENGTH);
 		String pickupLabel = drop.getPickupCount() == 1L ? "drop" : "drops";
-		return itemName + " | " + formatCount(drop.getPickupCount()) + " " + pickupLabel + " | " + formatGpShort(drop.getValue()) + " gp";
+		return fitItemLine(
+			key,
+			plugin.getItemDisplayName(drop.getItemId()),
+			" | " + formatCount(drop.getPickupCount()) + " " + pickupLabel + " | " + formatGpShort(drop.getValue()) + " gp");
 	}
 
 	private String formatCoinDrop(PvmDropStat drop)

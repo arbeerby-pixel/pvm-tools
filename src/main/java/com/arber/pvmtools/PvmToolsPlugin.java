@@ -245,7 +245,8 @@ public class PvmToolsPlugin extends Plugin
 		"Raid rewards are tracked: open your reward chest in Chambers of Xeric, Theatre of Blood or Tombs of Amascut.",
 		"New Raid Loot Log in the side panel shows chests, supplies and profit per raid.",
 		"Supplies used inside a raid are charged to that raid.",
-		"Slayer task profit no longer counts monsters that only share part of the task's name."
+		"Slayer task profit no longer counts monsters that only share part of the task's name.",
+		"Side panel texts no longer overlap or get cut off."
 	};
 	private static final int[] CHAT_TAB_TRACKER_SLOT_COMPONENTS = {
 		ComponentID.CHATBOX_TAB_CLAN,

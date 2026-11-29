@@ -70,7 +70,7 @@ public class PvmStatsPanelViewsTest
 	}
 
 	@Test
-	public void chatTabLineIsHiddenWhileChatTabsAreOffAndDropNamesAreShortened() throws Exception
+	public void chatTabLineIsHiddenWhileChatTabsAreOffAndDropNamesFitTheLine() throws Exception
 	{
 		Fixture fixture = new Fixture();
 		when(fixture.plugin.getItemDisplayName(anyInt())).thenReturn("Smouldering pile of flesh");
@@ -86,8 +86,16 @@ public class PvmStatsPanelViewsTest
 		assertTrue(row.isVisible());
 		@SuppressWarnings("unchecked")
 		Map<String, JLabel> values = (Map<String, JLabel>) fixture.field("valueLabels");
-		assertTrue(values.get("dropMostValuable").getText(), values.get("dropMostValuable").getText().startsWith("Smouldering. | "));
-		assertTrue(values.get("dropMostCommon").getText(), values.get("dropMostCommon").getText().startsWith("Smouldering. | "));
+		// The name keeps as many letters as the line has room for, and the line never overflows.
+		for (String key : List.of("dropMostValuable", "dropMostCommon"))
+		{
+			JLabel label = values.get(key);
+			String text = label.getText();
+			assertTrue(text, text.startsWith("Smouldering"));
+			assertTrue(text, text.contains(". | "));
+			assertTrue(text, text.endsWith(" gp"));
+			assertTrue(text, label.getFontMetrics(label.getFont()).stringWidth(text) <= 184);
+		}
 	}
 
 	@Test
