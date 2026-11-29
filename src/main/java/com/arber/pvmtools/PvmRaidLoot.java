@@ -2,6 +2,7 @@ package com.arber.pvmtools;
 
 import java.util.Set;
 import net.runelite.api.InventoryID;
+import net.runelite.api.ItemID;
 import net.runelite.api.gameval.InterfaceID;
 
 /**
@@ -19,6 +20,21 @@ final class PvmRaidLoot
 	// Nexus, the four puzzle rooms, their four bosses, both Warden rooms and the burial tomb.
 	private static final Set<Integer> TOMBS_REGIONS = Set.of(
 		14160, 15698, 15700, 14162, 14164, 15186, 15188, 14674, 14676, 15184, 15696, 14672);
+
+	// The rare rewards a raid is run for, pets and ornament kits included.
+	private static final Set<Integer> UNIQUE_REWARDS = Set.of(
+		ItemID.DEXTEROUS_PRAYER_SCROLL, ItemID.ARCANE_PRAYER_SCROLL, ItemID.TWISTED_BUCKLER,
+		ItemID.DRAGON_HUNTER_CROSSBOW, ItemID.DINHS_BULWARK, ItemID.ANCESTRAL_HAT,
+		ItemID.ANCESTRAL_ROBE_TOP, ItemID.ANCESTRAL_ROBE_BOTTOM, ItemID.DRAGON_CLAWS,
+		ItemID.ELDER_MAUL, ItemID.KODAI_INSIGNIA, ItemID.TWISTED_BOW, ItemID.OLMLET,
+		ItemID.TWISTED_ANCESTRAL_COLOUR_KIT, ItemID.METAMORPHIC_DUST,
+		ItemID.AVERNIC_DEFENDER_HILT, ItemID.GHRAZI_RAPIER, ItemID.SANGUINESTI_STAFF_UNCHARGED,
+		ItemID.JUSTICIAR_FACEGUARD, ItemID.JUSTICIAR_CHESTGUARD, ItemID.JUSTICIAR_LEGGUARDS,
+		ItemID.SCYTHE_OF_VITUR_UNCHARGED, ItemID.LIL_ZIK, ItemID.SANGUINE_DUST,
+		ItemID.HOLY_ORNAMENT_KIT, ItemID.SANGUINE_ORNAMENT_KIT,
+		ItemID.OSMUMTENS_FANG, ItemID.LIGHTBEARER, ItemID.ELIDINIS_WARD, ItemID.MASORI_MASK,
+		ItemID.MASORI_BODY, ItemID.MASORI_CHAPS, ItemID.TUMEKENS_SHADOW_UNCHARGED,
+		ItemID.TUMEKENS_GUARDIAN);
 
 	private PvmRaidLoot()
 	{
@@ -85,6 +101,25 @@ final class PvmRaidLoot
 			return TOMBS_OF_AMASCUT;
 		}
 		return null;
+	}
+
+	static boolean isUniqueReward(int itemId)
+	{
+		return UNIQUE_REWARDS.contains(itemId);
+	}
+
+	// How many times a unique reward was in a chest.
+	static long countUniqueRewards(java.util.List<PvmDropStat> drops)
+	{
+		long uniques = 0L;
+		for (PvmDropStat drop : drops)
+		{
+			if (isUniqueReward(drop.getItemId()))
+			{
+				uniques += drop.getPickupCount();
+			}
+		}
+		return uniques;
 	}
 
 	static boolean isRaid(String sourceName)

@@ -543,6 +543,12 @@ class PvmToolsStatsPanel extends PluginPanel
 			{
 				long perRaid = totalProfit / totalKills;
 				addStaticRow(summary, "Profit per raid", formatSignedGp(perRaid), perRaid >= 0L ? PROFIT_COLOR : COST_COLOR);
+				long uniques = 0L;
+				for (PvmLootSourceStat source : sources)
+				{
+					uniques += PvmRaidLoot.countUniqueRewards(source.getDrops());
+				}
+				addStaticRow(summary, "Unique rewards", formatCount(uniques), PB_COLOR);
 			}
 		}
 		else
@@ -685,6 +691,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		{
 			long perRaid = profit / source.getKills();
 			addStaticRow(card, "Per raid", formatSignedGp(perRaid), perRaid >= 0L ? PROFIT_COLOR : COST_COLOR);
+			addStaticRow(card, "Unique rewards", formatCount(PvmRaidLoot.countUniqueRewards(source.getDrops())), PB_COLOR);
 		}
 		if (source.getLastLootMillis() > 0L)
 		{
@@ -709,13 +716,15 @@ class PvmToolsStatsPanel extends PluginPanel
 		JPanel cell = new JPanel(new BorderLayout());
 		cell.setBackground(excluded ? new Color(55, 35, 35) : ColorScheme.DARKER_GRAY_COLOR);
 		cell.setPreferredSize(new Dimension(58, 52));
-		cell.setBorder(BorderFactory.createLineBorder(excluded ? COST_COLOR.darker() : ColorScheme.DARK_GRAY_COLOR));
+		boolean unique = PvmRaidLoot.isRaid(source.getName()) && PvmRaidLoot.isUniqueReward(drop.getItemId());
+		Color borderColor = unique ? PB_COLOR : ColorScheme.DARK_GRAY_COLOR;
+		cell.setBorder(BorderFactory.createLineBorder(excluded ? COST_COLOR.darker() : borderColor));
 
 		JLabel icon = new JLabel("", SwingConstants.CENTER);
 		String itemName = plugin.getItemDisplayName(drop.getItemId());
 		// The name arrives later without changing any total, so the next refresh must not be skipped.
 		renderedLootLogHasLoadingNames |= PvmToolsPlugin.ITEM_NAME_LOADING_TEXT.equals(itemName);
-		icon.setToolTipText("<html>" + itemName + "<br>Quantity: " + formatCount(drop.getQuantity())
+		icon.setToolTipText("<html>" + itemName + (unique ? "<br><b>Unique reward</b>" : "") + "<br>Quantity: " + formatCount(drop.getQuantity())
 			+ "<br>Value: " + formatGp(drop.getValue())
 			+ "<br><b>Click to " + (excluded ? "include" : "exclude") + " for " + source.getName() + "</b></html>");
 		icon.setEnabled(!excluded);
@@ -1673,6 +1682,11 @@ class PvmToolsStatsPanel extends PluginPanel
 		if (source.getKills() > 0L)
 		{
 			text.append(" (").append(formatSignedGp(profit / source.getKills())).append(raid ? " per raid)" : " per kill)");
+		}
+		long uniques = raid ? PvmRaidLoot.countUniqueRewards(source.getDrops()) : 0L;
+		if (uniques > 0L)
+		{
+			text.append(" | Unique rewards ").append(formatCount(uniques));
 		}
 		return text.append(SUMMARY_SIGNATURE).toString();
 	}

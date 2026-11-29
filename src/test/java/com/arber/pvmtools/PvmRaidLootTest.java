@@ -95,6 +95,21 @@ public class PvmRaidLootTest
 		assertFalse(PvmRaidLoot.isSameChest("Theatre of Blood", "", opened, 0L));
 	}
 
+
+	@Test
+	public void uniqueRewardsAreCountedOncePerChestTheyCameFrom()
+	{
+		assertTrue(PvmRaidLoot.isUniqueReward(20997));
+		assertTrue(PvmRaidLoot.isUniqueReward(22486));
+		assertTrue(PvmRaidLoot.isUniqueReward(27277));
+		assertFalse(PvmRaidLoot.isUniqueReward(4151));
+
+		List<PvmDropStat> drops = List.of(
+			new PvmDropStat(20997, 1, 1_600_000_000L, 1L),
+			new PvmDropStat(21034, 3, 90_000_000L, 3L),
+			new PvmDropStat(565, 9_000, 3_000_000L, 40L));
+		assertEquals(4L, PvmRaidLoot.countUniqueRewards(drops));
+	}
 	@Test
 	public void lootLogTabsSplitRaidsFromMonsters()
 	{

@@ -44,6 +44,8 @@ final class PvmSupplyUsageTracker
 	private static final int BLOWPIPE_ATTACK_ANIMATION = 5061;
 	private static final int BLOWPIPE_ORNAMENT_ATTACK_ANIMATION = 10656;
 	private static final int SANGUINESTI_RUNES_PER_CAST = 2;
+	private static final int SERPENTINE_SCALES_PER_USE = 10;
+	private static final int SERPENTINE_USE_INTERVAL_TICKS = 90;
 	private static final int MAX_RUNE_USE_PER_CAST = 35;
 	private static final int CAST_ACTION_TICK_WINDOW = 2;
 	private static final int STAFF_RECHARGE_TICK_WINDOW = 3;
@@ -86,6 +88,7 @@ final class PvmSupplyUsageTracker
 	private int weaponQuantity;
 	private int headItemId = -1;
 	private int headQuantity;
+	private int serpentineTicksSinceUse = SERPENTINE_USE_INTERVAL_TICKS;
 	private int ammoItemId = -1;
 	private int ammoQuantity;
 	private int capeItemId = -1;
@@ -339,6 +342,11 @@ final class PvmSupplyUsageTracker
 
 	void onGameTick()
 	{
+		onGameTick(false);
+	}
+
+	void onGameTick(boolean inCombat)
+	{
 		if (!initialized)
 		{
 			initialize();
@@ -353,6 +361,7 @@ final class PvmSupplyUsageTracker
 		}
 		pendingRuneUsage.clear();
 		trackWeaponChargeUsage(tick);
+		trackSerpentineHelmByTime(inCombat);
 		magicXpChangedThisTick = false;
 	}
 
@@ -531,6 +540,29 @@ final class PvmSupplyUsageTracker
 		{
 			record(ItemID.ZULRAHS_SCALES, used, PvmToolsPlugin.SupplyCostType.ZULRAH_SCALE);
 		}
+	}
+
+	// The helm uses 10 scales when combat starts and 10 more every 90 ticks while it lasts.
+	// The client only sees that if the charges are sent as the item's quantity, which
+	// trackSerpentineScaleUsage reads exactly. When they are not, the use is estimated here.
+	private void trackSerpentineHelmByTime(boolean inCombat)
+	{
+		if (serpentineTicksSinceUse < SERPENTINE_USE_INTERVAL_TICKS)
+		{
+			serpentineTicksSinceUse++;
+		}
+
+		boolean hiddenCharges = isSerpentineHelm(headItemId) && headQuantity <= 1;
+		if (isSerpentineScaleUseDue(hiddenCharges, inCombat, serpentineTicksSinceUse))
+		{
+			record(ItemID.ZULRAHS_SCALES, SERPENTINE_SCALES_PER_USE, PvmToolsPlugin.SupplyCostType.ZULRAH_SCALE);
+			serpentineTicksSinceUse = 0;
+		}
+	}
+
+	static boolean isSerpentineScaleUseDue(boolean helmWithHiddenCharges, boolean inCombat, int ticksSinceUse)
+	{
+		return helmWithHiddenCharges && inCombat && ticksSinceUse >= SERPENTINE_USE_INTERVAL_TICKS;
 	}
 
 	private boolean isSerpentineHelm(int itemId)

@@ -467,6 +467,7 @@ public class PvmToolsPlugin extends Plugin
 	private String currentSlayerTaskLocation = "";
 	private final Set<String> currentSlayerTaskTargetNames = new HashSet<>();
 	private boolean raidChestRecorded;
+	private final List<PrefightPotion> prefightPotions = new ArrayList<>();
 	private Set<String> collapsedPanelCards;
 	private boolean lastLoadingIntoInstance;
 	private String lastRaidChestName = "";
@@ -498,6 +499,7 @@ public class PvmToolsPlugin extends Plugin
 	private PvmToolsStatsPanel statsPanel;
 	private NavigationButton statsNavigationButton;
 	private int lastCombatActivityTick = Integer.MIN_VALUE;
+	private int lastCombatXpTick = Integer.MIN_VALUE;
 	private PvmSupplyUsageTracker supplyUsageTracker;
 	private final PvmConsumableUsageTracker consumableUsageTracker = new PvmConsumableUsageTracker();
 	private final EnumSet<CombatPotionTimerType> warningTriggered = EnumSet.noneOf(CombatPotionTimerType.class);
@@ -1746,10 +1748,12 @@ public class PvmToolsPlugin extends Plugin
 			if (isInventoryTransferInterfaceOpen())
 			{
 				supplyUsageTracker.initialize();
+				// Banking in between means the potion was not for the next fight.
+				prefightPotions.clear();
 			}
 			else
 			{
-				supplyUsageTracker.onGameTick();
+				supplyUsageTracker.onGameTick(isGainingCombatXp());
 			}
 		}
 		consumableUsageTracker.expire(client.getTickCount());
@@ -4206,8 +4210,9 @@ public class PvmToolsPlugin extends Plugin
 
 	private void addSupplyCostStats(long value, long count, SupplyCostType type)
 	{
-		if (config.slayerTrackingEnabled() && (isFightingCurrentTaskTarget()
-			|| (type == SupplyCostType.POTION && hasCurrentTaskTargetInScene())))
+		boolean countedOnTask = config.slayerTrackingEnabled() && (isFightingCurrentTaskTarget()
+			|| (type == SupplyCostType.POTION && hasCurrentTaskTargetInScene()));
+		if (countedOnTask)
 		{
 			resumeCurrentSlayerTaskTimer();
 			addCurrentTaskSupplyCost(value, count, type);
@@ -4216,6 +4221,14 @@ public class PvmToolsPlugin extends Plugin
 		// the end, not to whichever boss is being fought when a dose is drunk.
 		String raidName = currentRaidName();
 		boolean attributeToCombatSource = raidName != null || isCombatSourceActive();
+		if (type == SupplyCostType.POTION && (!countedOnTask || !attributeToCombatSource)
+			&& !isInventoryTransferInterfaceOpen())
+		{
+			// A potion drunk just before the first hit belongs to the fight that follows.
+			int tick = client.getTickCount();
+			prefightPotions.removeIf(potion -> !isPrefightPotionFresh(tick - potion.tick));
+			prefightPotions.add(new PrefightPotion(tick, value, count, !countedOnTask, !attributeToCombatSource));
+		}
 		String costSourceName = raidName != null ? raidName : activeCombatLootSourceName;
 		int costSourceLevel = raidName != null ? 0 : activeCombatLootSourceLevel;
 		for (PvmToolsStatsPeriod period : PvmToolsStatsPeriod.values())
@@ -4232,6 +4245,7 @@ public class PvmToolsPlugin extends Plugin
 
 	private void addCombatXpStats(Skill skill, long xp)
 	{
+		lastCombatXpTick = client.getTickCount();
 		if (config.slayerTrackingEnabled() && isFightingCurrentTaskTarget())
 		{
 			resumeCurrentSlayerTaskTimer();
@@ -6692,15 +6706,40 @@ public class PvmToolsPlugin extends Plugin
 		return Math.max(0, composition.getHaPrice());
 	}
 
+	// Each dose count of a potion is its own item with its own price. The usual lookup
+	// swaps an item for the first of its family, which for many potions is the three-dose
+	// one, and a quarter of that undercharges every dose.
+	private long getExactSupplyItemValue(int itemId)
+	{
+		if (isSupplyItemIgnored(itemId))
+		{
+			return 0L;
+		}
+
+		try
+		{
+			long price = getConfiguredSupplyPrice(itemId);
+			if (price <= 0L)
+			{
+				price = itemManager.getItemComposition(itemId).getPrice();
+			}
+			return Math.max(0L, price);
+		}
+		catch (RuntimeException ignored)
+		{
+			return 0L;
+		}
+	}
+
 	private long getPotionDoseValue(int itemId)
 	{
 		int fullPotionId = getFourDosePotionId(itemId);
 		if (fullPotionId > 0)
 		{
-			return getPerDoseValue(getSupplyItemValue(fullPotionId, 1), 4);
+			return getPerDoseValue(getExactSupplyItemValue(fullPotionId), 4);
 		}
 
-		long itemValue = getSupplyItemValue(itemId, 1);
+		long itemValue = getExactSupplyItemValue(itemId);
 		String itemName = itemManager.getItemComposition(itemId).getName();
 		return getPerDoseValue(itemValue, getDoseCountFromItemName(itemName));
 	}
@@ -7417,6 +7456,55 @@ public class PvmToolsPlugin extends Plugin
 		activeCombatLootSourceName = Text.removeTags(npc.getName()).trim();
 		activeCombatLootSourceLevel = Math.max(0, npc.getCombatLevel());
 		activeCombatLootSourceTick = client.getTickCount();
+		creditPrefightPotions();
+	}
+
+	private void creditPrefightPotions()
+	{
+		if (prefightPotions.isEmpty())
+		{
+			return;
+		}
+
+		int tick = client.getTickCount();
+		boolean taskFight = config.slayerTrackingEnabled() && isFightingCurrentTaskTarget();
+		boolean changed = false;
+		for (PrefightPotion potion : prefightPotions)
+		{
+			if (!isPrefightPotionFresh(tick - potion.tick))
+			{
+				continue;
+			}
+			if (potion.missingOnTask && taskFight)
+			{
+				resumeCurrentSlayerTaskTimer();
+				addCurrentTaskSupplyCost(potion.value, potion.count, SupplyCostType.POTION);
+				changed = true;
+			}
+			if (potion.missingOnSource)
+			{
+				for (PvmToolsStatsPeriod period : PvmToolsStatsPeriod.values())
+				{
+					getStats(period).addCombatSupplyCost(
+						activeCombatLootSourceName, activeCombatLootSourceLevel, Math.max(0L, potion.value));
+					persistStatsValue(period);
+				}
+				changed = true;
+			}
+		}
+		prefightPotions.clear();
+		if (changed)
+		{
+			markCurrentSlayerTaskStateDirty();
+			refreshStatsPanel();
+		}
+	}
+
+	// Long enough to drink and walk up to the monster, short enough that a potion
+	// drunk for something else is not charged to the next fight.
+	static boolean isPrefightPotionFresh(int ticksSinceDrunk)
+	{
+		return ticksSinceDrunk >= 0 && ticksSinceDrunk <= ACTIVE_COMBAT_SOURCE_TICK_WINDOW;
 	}
 
 	private boolean isCannonPickupInteraction(MenuOptionClicked event)
@@ -7480,6 +7568,14 @@ public class PvmToolsPlugin extends Plugin
 		{
 			setToolkitUiOwner(TOOLKIT_UI_OWNER_PVM, TOOLKIT_UI_SOURCE_ACTIVITY);
 		}
+	}
+
+	// Talking to an NPC also counts as an interaction, so combat that uses up charges is
+	// read from combat XP instead.
+	private boolean isGainingCombatXp()
+	{
+		return lastCombatXpTick != Integer.MIN_VALUE
+			&& client.getTickCount() - lastCombatXpTick <= COMBAT_WARNING_GRACE_TICKS;
 	}
 
 	private void markCombatActivity()
@@ -8126,7 +8222,16 @@ public class PvmToolsPlugin extends Plugin
 			|| isVisibleWidget(client.getWidget(ComponentID.GROUP_STORAGE_UI))
 			|| isVisibleWidget(client.getWidget(ComponentID.GROUP_STORAGE_ITEM_CONTAINER))
 			|| isVisibleWidget(client.getWidget(ComponentID.CHAMBERS_OF_XERIC_STORAGE_UNIT_PRIVATE_ITEM_CONTAINER))
-			|| isVisibleWidget(client.getWidget(ComponentID.LOOTING_BAG_LOOTING_BAG_INVENTORY));
+			|| isVisibleWidget(client.getWidget(ComponentID.LOOTING_BAG_LOOTING_BAG_INVENTORY))
+			// Raid storage and trading move supplies out of the inventory as well.
+			|| isVisibleWidget(client.getWidget(InterfaceID.RAIDS_STORAGE_SHARED, 0))
+			|| isVisibleWidget(client.getWidget(InterfaceID.RAIDS_STORAGE_SIDE, 0))
+			|| isVisibleWidget(client.getWidget(InterfaceID.TOB_MIDWAY_STORES, 0))
+			|| isVisibleWidget(client.getWidget(InterfaceID.TOA_MIDRAID_LOOT, 0))
+			|| isVisibleWidget(client.getWidget(InterfaceID.TOA_MIDRAIDLOOT_BAG, 0))
+			|| isVisibleWidget(client.getWidget(InterfaceID.TRADEMAIN, 0))
+			|| isVisibleWidget(client.getWidget(InterfaceID.TRADESIDE, 0))
+			|| isVisibleWidget(client.getWidget(InterfaceID.TRADECONFIRM, 0));
 	}
 
 	private boolean isDeathReclaimInterfaceOpen()
@@ -8305,6 +8410,24 @@ public class PvmToolsPlugin extends Plugin
 		private int getTick()
 		{
 			return tick;
+		}
+	}
+
+	private static final class PrefightPotion
+	{
+		private final int tick;
+		private final long value;
+		private final long count;
+		private final boolean missingOnTask;
+		private final boolean missingOnSource;
+
+		private PrefightPotion(int tick, long value, long count, boolean missingOnTask, boolean missingOnSource)
+		{
+			this.tick = tick;
+			this.value = value;
+			this.count = count;
+			this.missingOnTask = missingOnTask;
+			this.missingOnSource = missingOnSource;
 		}
 	}
 
