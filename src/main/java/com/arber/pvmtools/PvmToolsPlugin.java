@@ -240,15 +240,12 @@ public class PvmToolsPlugin extends Plugin
 	private static final int CHAT_ONSETUPCHANGE_SCRIPT = 113;
 	private static final int REDRAW_CHAT_BUTTONS_SCRIPT = 178;
 	private static final int CHATBOX_INIT_SCRIPT = 925;
+	// Only what is new in this version. Notes from earlier versions are removed, not kept.
 	private static final String[] UPDATE_SCROLL_NOTES = {
-		"Raid rewards are tracked: the new Raid Loot Log shows chests, supplies and profit for all three raids.",
-		"Slayer bosses count on your task: Cerberus, Kraken, Vorkath, Abyssal Sire, Grotesque Guardians, both Royal Titans and more.",
-		"Loot that goes into any container, such as a rune pouch, gem bag or reagent pouch, is counted.",
-		"Barrage loot goes to the monster you killed, not Death Spawns.",
-		"Screen warnings flash a red border at the edge, so you can always see the game.",
-		"Sanguinesti casts count two blood runes per charge, and granite cannonballs are priced as granite.",
-		"Superior Slayer alerts no longer suggest a prayer, and loot click-through is always off in the Wilderness and on PvP worlds.",
-		"Chat tabs no longer flicker when you hover them."
+		"Raid rewards are tracked: open your reward chest in Chambers of Xeric, Theatre of Blood or Tombs of Amascut.",
+		"New Raid Loot Log in the side panel shows chests, supplies and profit per raid.",
+		"Supplies used inside a raid are charged to that raid.",
+		"Slayer task profit no longer counts monsters that only share part of the task's name."
 	};
 	private static final int[] CHAT_TAB_TRACKER_SLOT_COMPONENTS = {
 		ComponentID.CHATBOX_TAB_CLAN,
