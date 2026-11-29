@@ -15,9 +15,9 @@ public class PvmRaidLootTest
 	@Test
 	public void rewardInterfacesMapToTheirRaidAndChest()
 	{
-		assertEquals("Chambers of Xeric", PvmRaidLoot.raidForRewardInterface(InterfaceID.RAIDS_REWARDS, 12889));
-		assertEquals("Theatre of Blood", PvmRaidLoot.raidForRewardInterface(InterfaceID.TOB_CHESTS, 12867));
-		assertEquals("Tombs of Amascut", PvmRaidLoot.raidForRewardInterface(InterfaceID.TOA_CHESTS, 14672));
+		assertEquals("Chambers of Xeric", PvmRaidLoot.chestForRewardInterface(InterfaceID.RAIDS_REWARDS, 12889));
+		assertEquals("Theatre of Blood", PvmRaidLoot.chestForRewardInterface(InterfaceID.TOB_CHESTS, 12867));
+		assertEquals("Tombs of Amascut", PvmRaidLoot.chestForRewardInterface(InterfaceID.TOA_CHESTS, 14672));
 		assertEquals(InventoryID.CHAMBERS_OF_XERIC_CHEST, PvmRaidLoot.rewardChest("Chambers of Xeric"));
 		assertEquals(InventoryID.THEATRE_OF_BLOOD_CHEST, PvmRaidLoot.rewardChest("Theatre of Blood"));
 		assertEquals(InventoryID.TOA_REWARD_CHEST, PvmRaidLoot.rewardChest("Tombs of Amascut"));
@@ -26,10 +26,10 @@ public class PvmRaidLootTest
 	@Test
 	public void otherInterfacesAreNotRaidRewards()
 	{
-		assertNull(PvmRaidLoot.raidForRewardInterface(InterfaceID.BANKMAIN, 12867));
+		assertNull(PvmRaidLoot.chestForRewardInterface(InterfaceID.BANKMAIN, 12867));
 		// The Theatre chest interface counts only in the treasure room and at Ver Sinhaza.
-		assertNull(PvmRaidLoot.raidForRewardInterface(InterfaceID.TOB_CHESTS, 12850));
-		assertEquals("Theatre of Blood", PvmRaidLoot.raidForRewardInterface(InterfaceID.TOB_CHESTS, 14642));
+		assertNull(PvmRaidLoot.chestForRewardInterface(InterfaceID.TOB_CHESTS, 12850));
+		assertEquals("Theatre of Blood", PvmRaidLoot.chestForRewardInterface(InterfaceID.TOB_CHESTS, 14642));
 		assertNull(PvmRaidLoot.rewardChest("Zulrah"));
 		assertFalse(PvmRaidLoot.isRaid("Zulrah"));
 		assertFalse(PvmRaidLoot.isRaid(null));
@@ -38,15 +38,15 @@ public class PvmRaidLootTest
 	@Test
 	public void suppliesBelongToTheRaidOnlyWhileInsideIt()
 	{
-		assertNull(PvmRaidLoot.raidInProgress(0, 0, 0, 12850));
-		assertNull(PvmRaidLoot.raidInProgress(0, 1, 1, 13454));
-		assertEquals("Chambers of Xeric", PvmRaidLoot.raidInProgress(1, 0, 0, 12889));
-		assertEquals("Theatre of Blood", PvmRaidLoot.raidInProgress(0, 2, 0, 12613));
-		assertEquals("Theatre of Blood", PvmRaidLoot.raidInProgress(0, 3, 0, 12613));
-		assertEquals("Tombs of Amascut", PvmRaidLoot.raidInProgress(0, 0, 2, 13454));
-		// The Tombs are recognised by their rooms even if the status varbit reads otherwise.
-		assertEquals("Tombs of Amascut", PvmRaidLoot.raidInProgress(0, 0, 0, 15700));
-		assertEquals("Tombs of Amascut", PvmRaidLoot.raidInProgress(0, 0, 1, 14160));
+		assertNull(PvmRaidLoot.raidInProgress(0, 0, 12850));
+		assertNull(PvmRaidLoot.raidInProgress(0, 1, 13454));
+		assertEquals("Chambers of Xeric", PvmRaidLoot.raidInProgress(1, 0, 12889));
+		assertEquals("Theatre of Blood", PvmRaidLoot.raidInProgress(0, 2, 12613));
+		assertEquals("Theatre of Blood", PvmRaidLoot.raidInProgress(0, 3, 12613));
+		assertNull(PvmRaidLoot.raidInProgress(0, 0, 13454));
+		// The Tombs are recognised by their rooms; the lobby above is not part of the raid.
+		assertEquals("Tombs of Amascut", PvmRaidLoot.raidInProgress(0, 0, 15700));
+		assertEquals("Tombs of Amascut", PvmRaidLoot.raidInProgress(0, 0, 14160));
 	}
 
 	@Test
@@ -109,6 +109,49 @@ public class PvmRaidLootTest
 			new PvmDropStat(21034, 3, 90_000_000L, 3L),
 			new PvmDropStat(565, 9_000, 3_000_000L, 40L));
 		assertEquals(4L, PvmRaidLoot.countUniqueRewards(drops));
+	}
+
+	@Test
+	public void otherRewardChestsAreRecordedUnderTheirOwnNames()
+	{
+		assertEquals("Barrows", PvmRaidLoot.chestForRewardInterface(InterfaceID.BARROWS_REWARD, 14131));
+		assertEquals("Lunar Chest", PvmRaidLoot.chestForRewardInterface(InterfaceID.PMOON_REWARD, 5525));
+		assertEquals("Fortis Colosseum", PvmRaidLoot.chestForRewardInterface(InterfaceID.COLOSSEUM_REWARD_CHEST_2, 7216));
+		assertEquals(InventoryID.BARROWS_REWARD, PvmRaidLoot.rewardChest("Barrows"));
+		assertEquals(InventoryID.LUNAR_CHEST, PvmRaidLoot.rewardChest("Lunar Chest"));
+		assertEquals(InventoryID.FORTIS_COLOSSEUM_REWARD_CHEST, PvmRaidLoot.rewardChest("Fortis Colosseum"));
+
+		assertTrue(PvmRaidLoot.isChest("barrows"));
+		assertFalse(PvmRaidLoot.isRaid("Barrows"));
+		assertTrue(PvmRaidLoot.isRaid("theatre of blood"));
+		assertFalse(PvmRaidLoot.isChest("Dharok the Wretched"));
+	}
+
+	@Test
+	public void aFastBarrowsRunIsNeverMistakenForTheSameChest()
+	{
+		assertFalse(PvmRaidLoot.isOncePerVisit("Barrows"));
+		assertFalse(PvmRaidLoot.isOncePerVisit("Lunar Chest"));
+		assertTrue(PvmRaidLoot.isOncePerVisit("Fortis Colosseum"));
+		assertTrue(PvmRaidLoot.isOncePerVisit("Chambers of Xeric"));
+	}
+
+	@Test
+	public void suppliesSpentOnTheBarrowsBrothersAreChargedToTheChest()
+	{
+		assertEquals("Barrows", PvmRaidLoot.activityForMonster("Dharok the Wretched"));
+		assertEquals("Barrows", PvmRaidLoot.activityForMonster("ahrim the blighted"));
+		assertNull(PvmRaidLoot.activityForMonster("Greater demon"));
+		assertNull(PvmRaidLoot.activityForMonster(null));
+	}
+
+	@Test
+	public void raidScoresAreNamedForWhatTheyMeasure()
+	{
+		assertEquals("Highest raid level", PvmRaidLoot.scoreLabel("Tombs of Amascut"));
+		assertEquals("Best personal points", PvmRaidLoot.scoreLabel("Chambers of Xeric"));
+		assertNull(PvmRaidLoot.scoreLabel("Theatre of Blood"));
+		assertNull(PvmRaidLoot.scoreLabel("Barrows"));
 	}
 	@Test
 	public void lootLogTabsSplitRaidsFromMonsters()

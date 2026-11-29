@@ -288,8 +288,8 @@ class PvmToolsStatsPanel extends PluginPanel
 		JButton openLootButton = actionButton("Open Combat Loot Log", ColorScheme.DARKER_GRAY_COLOR, Color.WHITE);
 		openLootButton.setToolTipText("See combat drops grouped by monster, with item icons and kill totals.");
 		openLootButton.addActionListener(e -> showLootLog(false));
-		JButton openRaidButton = actionButton("Open Raid Loot Log", ColorScheme.DARKER_GRAY_COLOR, Color.WHITE);
-		openRaidButton.setToolTipText("See reward chests from Chambers of Xeric, Theatre of Blood and Tombs of Amascut, with supplies and profit per raid.");
+		JButton openRaidButton = actionButton("Open Raid & Chest Log", ColorScheme.DARKER_GRAY_COLOR, Color.WHITE);
+		openRaidButton.setToolTipText("See reward chests from raids, Barrows, the Moons of Peril and the Fortis Colosseum, with supplies and profit per chest.");
 		openRaidButton.addActionListener(e -> showLootLog(true));
 		dropHighlightsCard.add(Box.createVerticalStrut(5));
 		dropHighlightsCard.add(wideButtonRow(openLootButton));
@@ -511,7 +511,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		renderedLootLogHasLoadingNames = false;
 		lootLogContent.removeAll();
 
-		JLabel title = new JLabel((raidLootTabSelected ? "Raid Loot - " : "Combat Loot - ") + panelSnapshot.getPeriod().getDisplayName(), SwingConstants.CENTER);
+		JLabel title = new JLabel((raidLootTabSelected ? "Chest Loot - " : "Combat Loot - ") + panelSnapshot.getPeriod().getDisplayName(), SwingConstants.CENTER);
 		title.setForeground(Color.WHITE);
 		title.setFont(FontManager.getRunescapeBoldFont());
 		title.setAlignmentX(CENTER_ALIGNMENT);
@@ -523,14 +523,14 @@ class PvmToolsStatsPanel extends PluginPanel
 		lootLogContent.add(buttonRow(backButton));
 		lootLogContent.add(lootLogTabRow());
 		lootLogContent.add(Box.createVerticalStrut(4));
-		String excludeScope = raidLootTabSelected ? "this raid's" : "this monster's";
+		String excludeScope = raidLootTabSelected ? "this chest's" : "this monster's";
 		JLabel excludeHint = new JLabel("<html><center>Click an item to leave it out of " + excludeScope + " counted profit. Panel totals and chat tabs are not affected.</center></html>", SwingConstants.CENTER);
 		excludeHint.setForeground(MUTED_TEXT);
 		excludeHint.setAlignmentX(CENTER_ALIGNMENT);
 		lootLogContent.add(excludeHint);
 		lootLogContent.add(Box.createVerticalStrut(8));
 
-		JPanel summary = statsCard(raidLootTabSelected ? "Raid Loot Summary" : "Combat Loot Summary");
+		JPanel summary = statsCard(raidLootTabSelected ? "Raid & Chest Summary" : "Combat Loot Summary");
 		addStaticRow(summary, raidLootTabSelected ? "All rewards" : "All drops", formatGp(allDrops), MUTED_TEXT);
 		addStaticRow(summary, "Counted loot", formatGp(countedLoot), PROFIT_COLOR);
 		addStaticRow(summary, "Supply cost", formatGp(supplyCost), COST_COLOR);
@@ -538,11 +538,11 @@ class PvmToolsStatsPanel extends PluginPanel
 		addStaticRow(summary, "Counted profit", formatSignedGp(totalProfit), totalProfit >= 0L ? PROFIT_COLOR : COST_COLOR);
 		if (raidLootTabSelected)
 		{
-			addStaticRow(summary, "Raids looted", formatCount(totalKills), MUTED_TEXT);
+			addStaticRow(summary, "Chests opened", formatCount(totalKills), MUTED_TEXT);
 			if (totalKills > 0L)
 			{
 				long perRaid = totalProfit / totalKills;
-				addStaticRow(summary, "Profit per raid", formatSignedGp(perRaid), perRaid >= 0L ? PROFIT_COLOR : COST_COLOR);
+				addStaticRow(summary, "Profit per chest", formatSignedGp(perRaid), perRaid >= 0L ? PROFIT_COLOR : COST_COLOR);
 				long uniques = 0L;
 				for (PvmLootSourceStat source : sources)
 				{
@@ -561,9 +561,9 @@ class PvmToolsStatsPanel extends PluginPanel
 
 		if (sources.isEmpty() && raidLootTabSelected)
 		{
-			JPanel emptyCard = statsCard("No Raid Loot Yet");
-			addWrappedLine(emptyCard, "Open your reward chest after a raid and it is recorded here.", MUTED_TEXT);
-			addWrappedLine(emptyCard, "Chambers of Xeric, Theatre of Blood and Tombs of Amascut.", MUTED_TEXT);
+			JPanel emptyCard = statsCard("No Chest Loot Yet");
+			addWrappedLine(emptyCard, "Open your reward chest and it is recorded here.", MUTED_TEXT);
+			addWrappedLine(emptyCard, "Chambers of Xeric, Theatre of Blood, Tombs of Amascut, Barrows, Moons of Peril and Fortis Colosseum.", MUTED_TEXT);
 			addWrappedLine(emptyCard, "Supplies used inside a raid are charged to that raid.", MUTED_TEXT);
 			lootLogContent.add(emptyCard);
 		}
@@ -608,7 +608,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		List<PvmLootSourceStat> shown = new ArrayList<>();
 		for (PvmLootSourceStat source : sources)
 		{
-			if (PvmRaidLoot.isRaid(source.getName()) == raids)
+			if (PvmRaidLoot.isChest(source.getName()) == raids)
 			{
 				shown.add(source);
 			}
@@ -623,7 +623,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		row.setBorder(BorderFactory.createEmptyBorder(4, 8, 2, 8));
 		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
 		row.add(lootLogTabButton("Monsters", false));
-		row.add(lootLogTabButton("Raids", true));
+		row.add(lootLogTabButton("Chests", true));
 		return row;
 	}
 
@@ -670,12 +670,14 @@ class PvmToolsStatsPanel extends PluginPanel
 			: source.getName();
 		JPanel card = statsCard(shorten(title, 27));
 		boolean raid = PvmRaidLoot.isRaid(source.getName());
-		String level = source.getCombatLevel() > 0 ? "Level " + source.getCombatLevel() + " | " : "";
+		boolean chest = PvmRaidLoot.isChest(source.getName());
+		// For a chest the stored level is a raid score, shown on its own row below.
+		String level = !chest && source.getCombatLevel() > 0 ? "Level " + source.getCombatLevel() + " | " : "";
 		boolean awaitingLoot = source.getDrops().isEmpty();
 		String itemLine = level + formatCount(source.getDrops().size()) + " item types";
 		if (awaitingLoot)
 		{
-			itemLine = raid ? "No chest looted yet" : "No loot picked up yet";
+			itemLine = chest ? "No chest looted yet" : "No loot picked up yet";
 		}
 		addPlainLine(card, itemLine, MUTED_TEXT);
 		long countedValue = panelSnapshot.getCountedLootValue(source);
@@ -687,11 +689,19 @@ class PvmToolsStatsPanel extends PluginPanel
 		}
 		addStaticRow(card, "Cost", formatGp(source.getSupplyCostValue()), COST_COLOR);
 		addStaticRow(card, "Counted profit", formatSignedGp(profit), profit >= 0L ? PROFIT_COLOR : COST_COLOR);
+		if (chest && source.getKills() > 0L)
+		{
+			long perChest = profit / source.getKills();
+			addStaticRow(card, raid ? "Per raid" : "Per chest", formatSignedGp(perChest), perChest >= 0L ? PROFIT_COLOR : COST_COLOR);
+		}
 		if (raid && source.getKills() > 0L)
 		{
-			long perRaid = profit / source.getKills();
-			addStaticRow(card, "Per raid", formatSignedGp(perRaid), perRaid >= 0L ? PROFIT_COLOR : COST_COLOR);
 			addStaticRow(card, "Unique rewards", formatCount(PvmRaidLoot.countUniqueRewards(source.getDrops())), PB_COLOR);
+			String scoreLabel = PvmRaidLoot.scoreLabel(PvmRaidLoot.displayName(source.getName()));
+			if (scoreLabel != null && source.getCombatLevel() > 0)
+			{
+				addStaticRow(card, scoreLabel, formatCount(source.getCombatLevel()), MUTED_TEXT);
+			}
 		}
 		if (source.getLastLootMillis() > 0L)
 		{
@@ -1665,6 +1675,15 @@ class PvmToolsStatsPanel extends PluginPanel
 			+ SUMMARY_SIGNATURE;
 	}
 
+	private static String summaryUnit(String sourceName)
+	{
+		if (PvmRaidLoot.isRaid(sourceName))
+		{
+			return "raid";
+		}
+		return PvmRaidLoot.isChest(sourceName) ? "chest" : "kill";
+	}
+
 	String sourceSummaryText(PvmLootSourceStat source)
 	{
 		boolean raid = PvmRaidLoot.isRaid(source.getName());
@@ -1673,7 +1692,7 @@ class PvmToolsStatsPanel extends PluginPanel
 		StringBuilder text = new StringBuilder("**" + source.getName() + "**");
 		if (source.getKills() > 0L)
 		{
-			String unit = raid ? " raid" : " kill";
+			String unit = " " + summaryUnit(source.getName());
 			text.append(" x ").append(formatCount(source.getKills())).append(unit).append(source.getKills() == 1L ? "" : "s");
 		}
 		text.append(": Loot ").append(formatGp(counted))
@@ -1681,7 +1700,7 @@ class PvmToolsStatsPanel extends PluginPanel
 			.append(" | Profit ").append(formatSignedGp(profit));
 		if (source.getKills() > 0L)
 		{
-			text.append(" (").append(formatSignedGp(profit / source.getKills())).append(raid ? " per raid)" : " per kill)");
+			text.append(" (").append(formatSignedGp(profit / source.getKills())).append(" per ").append(summaryUnit(source.getName())).append(")");
 		}
 		long uniques = raid ? PvmRaidLoot.countUniqueRewards(source.getDrops()) : 0L;
 		if (uniques > 0L)

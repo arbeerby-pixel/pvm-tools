@@ -1200,32 +1200,56 @@ public class PvmToolsPlugin extends Plugin
 	@Subscribe
 	public void onWidgetLoaded(WidgetLoaded event)
 	{
-		if (!PvmRaidLoot.isRewardInterface(event.getGroupId()) || raidChestRecorded
-			|| !isAccountActivityReady() || !isLoggedIn())
+		if (!PvmRaidLoot.isRewardInterface(event.getGroupId()) || !isAccountActivityReady() || !isLoggedIn())
 		{
 			return;
 		}
-		String raidName = PvmRaidLoot.raidForRewardInterface(event.getGroupId(), currentTemplateRegionId());
-		if (raidName == null)
+		String chestName = PvmRaidLoot.chestForRewardInterface(event.getGroupId(), currentTemplateRegionId());
+		if (chestName == null)
 		{
 			return;
 		}
 
-		// The chest can be opened again before leaving, and must count once. Logging back in
-		// next to it resets the flag, so the time of the last chest is checked as well.
+		// A raid chest can be opened again before leaving, and must count once. Logging back
+		// in next to it resets the flag, so the time of the last chest is checked as well.
+		boolean oncePerVisit = PvmRaidLoot.isOncePerVisit(chestName);
 		long now = System.currentTimeMillis();
-		if (PvmRaidLoot.isSameChest(raidName, lastRaidChestName, now, lastRaidChestMillis))
+		if (oncePerVisit)
+		{
+			if (raidChestRecorded)
+			{
+				return;
+			}
+			if (PvmRaidLoot.isSameChest(chestName, lastRaidChestName, now, lastRaidChestMillis))
+			{
+				raidChestRecorded = true;
+				return;
+			}
+		}
+
+		boolean recorded = recordRaidChestLoot(
+			chestName, client.getItemContainer(PvmRaidLoot.rewardChest(chestName)), currentRaidScore(chestName));
+		if (recorded && oncePerVisit)
 		{
 			raidChestRecorded = true;
-			return;
-		}
-
-		raidChestRecorded = recordRaidChestLoot(raidName, client.getItemContainer(PvmRaidLoot.rewardChest(raidName)));
-		if (raidChestRecorded)
-		{
-			lastRaidChestName = raidName;
+			lastRaidChestName = chestName;
 			lastRaidChestMillis = now;
 		}
+	}
+
+	// The raid level of the Tombs and the player's own points in the Chambers, read while
+	// the reward chest is open. Kept as the best result for that raid.
+	private int currentRaidScore(String chestName)
+	{
+		if (PvmRaidLoot.TOMBS_OF_AMASCUT.equals(chestName))
+		{
+			return Math.max(0, client.getVarbitValue(VarbitID.TOA_CLIENT_RAID_LEVEL));
+		}
+		if (PvmRaidLoot.CHAMBERS_OF_XERIC.equals(chestName))
+		{
+			return Math.max(0, client.getVarpValue(VarPlayerID.RAIDS_PLAYERSCORE));
+		}
+		return 0;
 	}
 
 	private String currentRaidName()
@@ -1237,7 +1261,6 @@ public class PvmToolsPlugin extends Plugin
 		return PvmRaidLoot.raidInProgress(
 			client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON),
 			client.getVarbitValue(VarbitID.TOB_CLIENT_PARTYSTATUS),
-			client.getVarbitValue(VarbitID.TOA_CLIENT_PARTYSTATUS),
 			currentTemplateRegionId());
 	}
 
@@ -1253,7 +1276,7 @@ public class PvmToolsPlugin extends Plugin
 		return point == null ? -1 : point.getRegionID();
 	}
 
-	private boolean recordRaidChestLoot(String raidName, ItemContainer chest)
+	private boolean recordRaidChestLoot(String raidName, ItemContainer chest, int raidScore)
 	{
 		if (chest == null || chest.getItems() == null
 			|| accountPersistence().needsReload() || !accountPersistence().hasProfile())
@@ -1287,7 +1310,7 @@ public class PvmToolsPlugin extends Plugin
 		}
 
 		markPvmActivity();
-		addCombatLootStats(raidName, 0, drops, true);
+		addCombatLootStats(raidName, raidScore, drops, true);
 		if (isForeverTrackerMode())
 		{
 			persistLootTrackerValue();
@@ -4220,6 +4243,11 @@ public class PvmToolsPlugin extends Plugin
 		// Inside a raid the supplies belong to the raid, whose loot comes from one chest at
 		// the end, not to whichever boss is being fought when a dose is drunk.
 		String raidName = currentRaidName();
+		if (raidName == null && isCombatSourceActive())
+		{
+			// The Barrows brothers are paid for by the chest, like a raid's bosses.
+			raidName = PvmRaidLoot.activityForMonster(activeCombatLootSourceName);
+		}
 		boolean attributeToCombatSource = raidName != null || isCombatSourceActive();
 		if (type == SupplyCostType.POTION && (!countedOnTask || !attributeToCombatSource)
 			&& !isInventoryTransferInterfaceOpen())

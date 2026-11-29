@@ -217,7 +217,7 @@ public class PvmPreviewRenderTest
 		ensureLookAndFeel();
 		PanelFixture fixture = new PanelFixture(richSample(), ToolkitPanelMode.ADVANCED, true);
 		fixture.click(PvmToolsStatsPeriod.ALL_TIME.getDisplayName());
-		fixture.click("Open Raid Loot Log");
+		fixture.click("Open Raid & Chest Log");
 		fixture.write("panel-lootlog-raids");
 	}
 
@@ -227,7 +227,7 @@ public class PvmPreviewRenderTest
 		Assume.assumeTrue(System.getenv("PVM_PREVIEW_DIR") != null);
 		ensureLookAndFeel();
 		PanelFixture fixture = new PanelFixture(emptySample(), ToolkitPanelMode.ADVANCED, true);
-		fixture.click("Open Raid Loot Log");
+		fixture.click("Open Raid & Chest Log");
 		fixture.write("panel-lootlog-raids-empty");
 	}
 
