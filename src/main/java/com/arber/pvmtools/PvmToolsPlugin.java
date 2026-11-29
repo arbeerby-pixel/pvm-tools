@@ -241,7 +241,7 @@ public class PvmToolsPlugin extends Plugin
 	private static final int REDRAW_CHAT_BUTTONS_SCRIPT = 178;
 	private static final int CHATBOX_INIT_SCRIPT = 925;
 	private static final String[] UPDATE_SCROLL_NOTES = {
-		"Raid rewards are tracked: Chambers of Xeric, Theatre of Blood and Tombs of Amascut have their own Raids tab in the Combat Loot Log.",
+		"Raid rewards are tracked: the new Raid Loot Log shows chests, supplies and profit for all three raids.",
 		"Slayer bosses count on your task: Cerberus, Kraken, Vorkath, Abyssal Sire, Grotesque Guardians, both Royal Titans and more.",
 		"Loot that goes into any container, such as a rune pouch, gem bag or reagent pouch, is counted.",
 		"Barrage loot goes to the monster you killed, not Death Spawns.",
@@ -466,6 +466,9 @@ public class PvmToolsPlugin extends Plugin
 	private String currentSlayerTaskLocation = "";
 	private final Set<String> currentSlayerTaskTargetNames = new HashSet<>();
 	private boolean raidChestRecorded;
+	private boolean lastLoadingIntoInstance;
+	private String lastRaidChestName = "";
+	private long lastRaidChestMillis;
 	private boolean slayerTaskCompletionMessageSeen;
 	private int currentSlayerTaskAmount;
 	private int currentSlayerTaskInitialAmount;
@@ -954,8 +957,14 @@ public class PvmToolsPlugin extends Plugin
 	{
 		if (event.getGameState() == GameState.LOADING)
 		{
-			// Leaving the reward room is what makes the next chest a new one.
-			raidChestRecorded = false;
+			// Entering or leaving an instance is what makes the next chest a new one; the
+			// same rule as RuneLite's loot tracker. A reconnect inside the room is not.
+			boolean intoInstance = client.isInInstancedRegion();
+			if (intoInstance != lastLoadingIntoInstance)
+			{
+				lastLoadingIntoInstance = intoInstance;
+				raidChestRecorded = false;
+			}
 			// A teleport clears the ground around the player; that is not a pickup.
 			pendingGroundItemPickups.forEach(PendingGroundItemPickup::cancelContainerCheck);
 		}
@@ -1183,14 +1192,32 @@ public class PvmToolsPlugin extends Plugin
 	@Subscribe
 	public void onWidgetLoaded(WidgetLoaded event)
 	{
-		String raidName = PvmRaidLoot.raidForRewardInterface(event.getGroupId());
-		if (raidName == null || raidChestRecorded || !isAccountActivityReady() || !isLoggedIn())
+		if (!PvmRaidLoot.isRewardInterface(event.getGroupId()) || raidChestRecorded
+			|| !isAccountActivityReady() || !isLoggedIn())
+		{
+			return;
+		}
+		String raidName = PvmRaidLoot.raidForRewardInterface(event.getGroupId(), currentTemplateRegionId());
+		if (raidName == null)
 		{
 			return;
 		}
 
-		// The chest can be opened again before leaving, and must count once.
+		// The chest can be opened again before leaving, and must count once. Logging back in
+		// next to it resets the flag, so the time of the last chest is checked as well.
+		long now = System.currentTimeMillis();
+		if (PvmRaidLoot.isSameChest(raidName, lastRaidChestName, now, lastRaidChestMillis))
+		{
+			raidChestRecorded = true;
+			return;
+		}
+
 		raidChestRecorded = recordRaidChestLoot(raidName, client.getItemContainer(PvmRaidLoot.rewardChest(raidName)));
+		if (raidChestRecorded)
+		{
+			lastRaidChestName = raidName;
+			lastRaidChestMillis = now;
+		}
 	}
 
 	private String currentRaidName()
@@ -1202,7 +1229,20 @@ public class PvmToolsPlugin extends Plugin
 		return PvmRaidLoot.raidInProgress(
 			client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON),
 			client.getVarbitValue(VarbitID.TOB_CLIENT_PARTYSTATUS),
-			client.getVarbitValue(VarbitID.TOA_CLIENT_PARTYSTATUS));
+			client.getVarbitValue(VarbitID.TOA_CLIENT_PARTYSTATUS),
+			currentTemplateRegionId());
+	}
+
+	// Raids are instanced, so the scene position is mapped back to the real map first.
+	private int currentTemplateRegionId()
+	{
+		Player localPlayer = client.getLocalPlayer();
+		if (localPlayer == null || localPlayer.getLocalLocation() == null)
+		{
+			return -1;
+		}
+		WorldPoint point = WorldPoint.fromLocalInstance(client, localPlayer.getLocalLocation());
+		return point == null ? -1 : point.getRegionID();
 	}
 
 	private boolean recordRaidChestLoot(String raidName, ItemContainer chest)

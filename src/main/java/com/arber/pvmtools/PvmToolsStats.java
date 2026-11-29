@@ -621,6 +621,23 @@ class PvmToolsStats
 		return drops;
 	}
 
+	// Supplies are charged to a raid before its chest is opened, and a failed raid never
+	// gets a chest, so a raid can have a cost and no loot yet.
+	List<PvmLootSourceStat> getRaidsAwaitingLoot()
+	{
+		List<PvmLootSourceStat> raids = new ArrayList<>();
+		for (Map.Entry<String, Long> entry : pendingCombatSupplyCostBySource.entrySet())
+		{
+			String raidName = PvmRaidLoot.displayName(entry.getKey());
+			if (raidName != null && entry.getValue() > 0L)
+			{
+				raids.add(new PvmLootSourceStat(raidName, 0, 0L, 0L, entry.getValue(), List.of()));
+			}
+		}
+		raids.sort(Comparator.comparing(PvmLootSourceStat::getName));
+		return raids;
+	}
+
 	List<PvmLootSourceStat> getCombatLootSources()
 	{
 		List<PvmLootSourceStat> sources = new ArrayList<>();

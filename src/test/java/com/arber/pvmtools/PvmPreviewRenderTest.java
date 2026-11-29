@@ -217,9 +217,18 @@ public class PvmPreviewRenderTest
 		ensureLookAndFeel();
 		PanelFixture fixture = new PanelFixture(richSample(), ToolkitPanelMode.ADVANCED, true);
 		fixture.click(PvmToolsStatsPeriod.ALL_TIME.getDisplayName());
-		fixture.click("Open Combat Loot Log");
-		fixture.click("Raids");
+		fixture.click("Open Raid Loot Log");
 		fixture.write("panel-lootlog-raids");
+	}
+
+	@Test
+	public void raidLootLogWithoutRaids() throws Exception
+	{
+		Assume.assumeTrue(System.getenv("PVM_PREVIEW_DIR") != null);
+		ensureLookAndFeel();
+		PanelFixture fixture = new PanelFixture(emptySample(), ToolkitPanelMode.ADVANCED, true);
+		fixture.click("Open Raid Loot Log");
+		fixture.write("panel-lootlog-raids-empty");
 	}
 
 	@Test
@@ -1218,6 +1227,7 @@ public class PvmPreviewRenderTest
 			drop(RUNE_PLATEBODY, 4, 38_417, 3, 0),
 			drop(ABYSSAL_WHIP, 1, 1_420_000, 14, 0));
 		stats.addCombatSupplyCost("Theatre of Blood", 0, 2_310_000L);
+		stats.addCombatSupplyCost("Tombs of Amascut", 0, 412_000L);
 		// Recent kills, as the Combat Loot Log records them: every kill is one addCombatLoot call.
 		kills(stats, "Greater demon", 92, 11, now - 20_000L,
 			drop(VILE_ASHES, 1, 2_104, 1, 0),

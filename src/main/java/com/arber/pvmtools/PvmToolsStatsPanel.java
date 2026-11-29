@@ -270,9 +270,13 @@ class PvmToolsStatsPanel extends PluginPanel
 		addInfoStrip(dropHighlightsCard, "dropUnique", "Item types", MUTED_TEXT);
 		JButton openLootButton = actionButton("Open Combat Loot Log", ColorScheme.DARKER_GRAY_COLOR, Color.WHITE);
 		openLootButton.setToolTipText("See combat drops grouped by monster, with item icons and kill totals.");
-		openLootButton.addActionListener(e -> showLootLog());
+		openLootButton.addActionListener(e -> showLootLog(false));
+		JButton openRaidButton = actionButton("Open Raid Loot Log", ColorScheme.DARKER_GRAY_COLOR, Color.WHITE);
+		openRaidButton.setToolTipText("See reward chests from Chambers of Xeric, Theatre of Blood and Tombs of Amascut, with supplies and profit per raid.");
+		openRaidButton.addActionListener(e -> showLootLog(true));
 		dropHighlightsCard.add(Box.createVerticalStrut(5));
-		dropHighlightsCard.add(buttonRow(openLootButton));
+		dropHighlightsCard.add(wideButtonRow(openLootButton));
+		dropHighlightsCard.add(wideButtonRow(openRaidButton));
 		content.add(Box.createVerticalStrut(8));
 		content.add(dropHighlightsCard);
 
@@ -437,8 +441,9 @@ class PvmToolsStatsPanel extends PluginPanel
 		refresh();
 	}
 
-	private void showLootLog()
+	private void showLootLog(boolean raids)
 	{
+		raidLootTabSelected = raids;
 		taskLogVisible = false;
 		lootLogVisible = true;
 		visibleTrackedLootCount = LOOT_LOG_PAGE_SIZE;
@@ -451,6 +456,11 @@ class PvmToolsStatsPanel extends PluginPanel
 	{
 		PvmToolsStats stats = panelSnapshot.getStats();
 		List<PvmLootSourceStat> sources = lootSourcesForTab(stats.getCombatLootSources(), raidLootTabSelected);
+		if (raidLootTabSelected)
+		{
+			// Supplies are spent before the chest is opened, and a failed raid never gets one.
+			sources.addAll(stats.getRaidsAwaitingLoot());
+		}
 		long totalKills = 0L;
 		long allDrops = 0L;
 		long countedLoot = 0L;
@@ -507,16 +517,29 @@ class PvmToolsStatsPanel extends PluginPanel
 		addStaticRow(summary, "Supply cost", formatGp(supplyCost), COST_COLOR);
 		long totalProfit = countedLoot - supplyCost;
 		addStaticRow(summary, "Counted profit", formatSignedGp(totalProfit), totalProfit >= 0L ? PROFIT_COLOR : COST_COLOR);
-		addStaticRow(summary, raidLootTabSelected ? "Raids" : "Monsters", formatCount(sources.size()), MUTED_TEXT);
-		addStaticRow(summary, raidLootTabSelected ? "Chests" : "Kills", formatCount(totalKills), MUTED_TEXT);
+		if (raidLootTabSelected)
+		{
+			addStaticRow(summary, "Raids looted", formatCount(totalKills), MUTED_TEXT);
+			if (totalKills > 0L)
+			{
+				long perRaid = totalProfit / totalKills;
+				addStaticRow(summary, "Profit per raid", formatSignedGp(perRaid), perRaid >= 0L ? PROFIT_COLOR : COST_COLOR);
+			}
+		}
+		else
+		{
+			addStaticRow(summary, "Monsters", formatCount(sources.size()), MUTED_TEXT);
+			addStaticRow(summary, "Kills", formatCount(totalKills), MUTED_TEXT);
+		}
 		lootLogContent.add(summary);
 		lootLogContent.add(Box.createVerticalStrut(8));
 
 		if (sources.isEmpty() && raidLootTabSelected)
 		{
 			JPanel emptyCard = statsCard("No Raid Loot Yet");
-			addPlainLine(emptyCard, "Open the reward chest after a raid to record it.", MUTED_TEXT);
-			addPlainLine(emptyCard, "Chambers of Xeric, Theatre of Blood, Tombs of Amascut.", MUTED_TEXT);
+			addWrappedLine(emptyCard, "Open your reward chest after a raid and it is recorded here.", MUTED_TEXT);
+			addWrappedLine(emptyCard, "Chambers of Xeric, Theatre of Blood and Tombs of Amascut.", MUTED_TEXT);
+			addWrappedLine(emptyCard, "Supplies used inside a raid are charged to that raid.", MUTED_TEXT);
 			lootLogContent.add(emptyCard);
 		}
 		else if (sources.isEmpty())
@@ -621,14 +644,25 @@ class PvmToolsStatsPanel extends PluginPanel
 			? source.getName() + " x " + formatCount(source.getKills())
 			: source.getName();
 		JPanel card = statsCard(shorten(title, 27));
+		boolean raid = PvmRaidLoot.isRaid(source.getName());
 		String level = source.getCombatLevel() > 0 ? "Level " + source.getCombatLevel() + " | " : "";
-		addPlainLine(card, level + formatCount(source.getDrops().size()) + " item types", MUTED_TEXT);
+		addPlainLine(
+			card,
+			raid && source.getDrops().isEmpty()
+				? "No chest looted yet"
+				: level + formatCount(source.getDrops().size()) + " item types",
+			MUTED_TEXT);
 		long countedValue = panelSnapshot.getCountedLootValue(source);
 		long profit = countedValue - source.getSupplyCostValue();
 		addStaticRow(card, "Total", formatGp(source.getTotalValue()), MUTED_TEXT);
 		addStaticRow(card, "Counted", formatGp(countedValue), PROFIT_COLOR);
 		addStaticRow(card, "Cost", formatGp(source.getSupplyCostValue()), COST_COLOR);
 		addStaticRow(card, "Counted profit", formatSignedGp(profit), profit >= 0L ? PROFIT_COLOR : COST_COLOR);
+		if (raid && source.getKills() > 0L)
+		{
+			long perRaid = profit / source.getKills();
+			addStaticRow(card, "Per raid", formatSignedGp(perRaid), perRaid >= 0L ? PROFIT_COLOR : COST_COLOR);
+		}
 		if (source.getLastLootMillis() > 0L)
 		{
 			addPlainLine(card, "Last: " + TASK_DATE_FORMATTER.format(Instant.ofEpochMilli(source.getLastLootMillis())), MUTED_TEXT);
@@ -1161,6 +1195,15 @@ class PvmToolsStatsPanel extends PluginPanel
 		return button;
 	}
 
+	// For labels too long for the narrow row at the side panel's fixed width.
+	private JPanel wideButtonRow(JButton button)
+	{
+		JPanel row = buttonRow(button);
+		row.setBorder(BorderFactory.createEmptyBorder(4, 4, 2, 4));
+		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+		return row;
+	}
+
 	private JPanel buttonRow(JButton button)
 	{
 		JPanel row = new JPanel(new BorderLayout());
@@ -1386,6 +1429,16 @@ class PvmToolsStatsPanel extends PluginPanel
 		row.add(label, BorderLayout.WEST);
 		row.add(value, BorderLayout.EAST);
 		parent.add(row);
+	}
+
+	// A sentence too long for one line of the side panel.
+	private void addWrappedLine(JPanel parent, String text, Color color)
+	{
+		JLabel label = new JLabel("<html><center>" + text + "</center></html>", SwingConstants.CENTER);
+		label.setForeground(color);
+		label.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
+		label.setAlignmentX(CENTER_ALIGNMENT);
+		parent.add(label);
 	}
 
 	private void addPlainLine(JPanel parent, String text, Color color)
