@@ -160,6 +160,9 @@ public class PvmToolsPlugin extends Plugin
 	private static final int PENDING_PICKUP_TICK_WINDOW = 50;
 	private static final int PICKUP_REACH_TILES = 1;
 	private static final int DESPAWN_TIMER_TOLERANCE_TICKS = 2;
+	private static final int OWN_DROP_SPAWN_TICKS = 2;
+	private static final int OWN_DROP_DISTANCE = 2;
+	private static final int UNTIMED_DROP_LIFETIME_TICKS = 600;
 	private static final int PENDING_SERVER_LOOT_TICK_WINDOW = 200;
 	private static final int PENDING_SERVER_LOOT_MAX_DISTANCE = 32;
 	private static final int ACTIVE_COMBAT_SOURCE_TICK_WINDOW = 200;
@@ -358,6 +361,12 @@ public class PvmToolsPlugin extends Plugin
 	private final List<PendingDirectCurrencyGain> pendingDirectCurrencyGains = new ArrayList<>();
 	private final Map<GroundItemKey, Integer> npcDropQuantities = new HashMap<>();
 	private final Map<GroundItemKey, NpcDeathDropSource> npcDropSources = new HashMap<>();
+	private final Map<GroundItemKey, Integer> npcDropExpiryTicks = new HashMap<>();
+	private final Map<GroundItemKey, Integer> ownDroppedQuantities = new HashMap<>();
+	private final Map<GroundItemKey, Integer> ownDroppedTicks = new HashMap<>();
+	private final Map<Integer, Integer> ownDropClickTicks = new HashMap<>();
+	// Item id to {tick, quantity} of what appeared on the ground near the player.
+	private final Map<Integer, int[]> recentGroundSpawns = new HashMap<>();
 	private final Map<Integer, Integer> inventoryItemCounts = new HashMap<>();
 	private final Set<String> excludedCombatLootItems = new HashSet<>();
 	private PvmSupplyIgnoreList ignoredSupplyItems = PvmSupplyIgnoreList.empty();
@@ -1437,10 +1446,19 @@ public class PvmToolsPlugin extends Plugin
 
 		Player localPlayer = client.getLocalPlayer();
 		WorldPoint origin = localPlayer == null ? null : localPlayer.getWorldLocation();
-		pendingNpcLootSources.add(new PendingNpcLootSource(
+		PendingNpcLootSource pendingLoot = new PendingNpcLootSource(
 			getOrCreateNpcLootSource(origin, client.getTickCount(), sourceName, composition.getCombatLevel(), true),
 			itemQuantities,
-			client.getTickCount()));
+			client.getTickCount());
+		for (int itemId : itemQuantities.keySet())
+		{
+			int[] spawn = recentGroundSpawns.get(itemId);
+			if (spawn != null && spawn[0] == client.getTickCount())
+			{
+				pendingLoot.markGround(itemId, spawn[1]);
+			}
+		}
+		pendingNpcLootSources.add(pendingLoot);
 		reconcilePendingDirectCurrencyLoot();
 	}
 
@@ -1506,12 +1524,21 @@ public class PvmToolsPlugin extends Plugin
 		}
 		groundItemLifetimeTextOverlay.onItemSpawned(event.getTile(), event.getItem());
 
-		if (!isLoggedIn() || !isNearRecentNpcDeath(event.getTile().getWorldLocation()))
+		if (!isLoggedIn())
+		{
+			return;
+		}
+		if (noteOwnDroppedItem(event.getTile(), event.getItem().getId(), event.getItem().getQuantity()))
+		{
+			return;
+		}
+		noteGroundSpawnNearPlayer(event.getTile(), event.getItem().getId(), event.getItem().getQuantity());
+		if (!isNearRecentNpcDeath(event.getTile().getWorldLocation()))
 		{
 			return;
 		}
 
-		addNpcDropQuantity(event.getTile(), event.getItem().getId(), event.getItem().getQuantity());
+		addNpcDropQuantity(event.getTile(), event.getItem(), event.getItem().getQuantity());
 	}
 
 	@Subscribe
@@ -1527,9 +1554,13 @@ public class PvmToolsPlugin extends Plugin
 		}
 
 		int quantityChange = event.getNewQuantity() - event.getOldQuantity();
+		if (quantityChange > 0 && noteOwnDroppedItem(event.getTile(), event.getItem().getId(), quantityChange))
+		{
+			return;
+		}
 		if (quantityChange > 0 && isNearRecentNpcDeath(event.getTile().getWorldLocation()))
 		{
-			addNpcDropQuantity(event.getTile(), event.getItem().getId(), quantityChange);
+			addNpcDropQuantity(event.getTile(), event.getItem(), quantityChange);
 			return;
 		}
 
@@ -1602,6 +1633,7 @@ public class PvmToolsPlugin extends Plugin
 		}
 
 		trackGroundItemTake(event);
+		trackOwnItemDrop(event);
 		trackSupplyConsumption(event);
 
 		if (!config.superiorExamineHints() || event.getMenuAction() != MenuAction.EXAMINE_NPC)
@@ -5513,8 +5545,14 @@ public class PvmToolsPlugin extends Plugin
 			groundQuantity = getGroundItemQuantity(tile.getBridge(), itemId);
 		}
 
+		// The player's own dropped items on the tile are not part of any kill's loot.
+		groundQuantity = Math.max(0, groundQuantity - ownDroppedQuantities.getOrDefault(key, 0));
+
 		NpcDeathDropSource existingSource = npcDropSources.get(key);
-		NpcDeathDropSource serverSource = claimPendingNpcLootSource(
+		// Clicking Take again on the same pile must not claim another kill's share of the
+		// server-reported loot.
+		boolean alreadyClicked = findPendingGroundItemPickup(key) != null;
+		NpcDeathDropSource serverSource = alreadyClicked ? null : claimPendingNpcLootSource(
 			itemId,
 			Math.max(1, trackedQuantity > 0 ? trackedQuantity : groundQuantity),
 			worldPoint,
@@ -5523,6 +5561,7 @@ public class PvmToolsPlugin extends Plugin
 		{
 			trackedQuantity = groundQuantity;
 			npcDropQuantities.put(key, groundQuantity);
+			npcDropExpiryTicks.merge(key, dropExpiryTick(client.getTickCount(), 0), Math::max);
 			npcDropSources.put(key, serverSource);
 			triggerValuableDropAlert(key, itemId, groundQuantity, getLootItemValue(itemId, groundQuantity));
 		}
@@ -5533,6 +5572,10 @@ public class PvmToolsPlugin extends Plugin
 
 		if (trackedQuantity > 0)
 		{
+			// One click is enough to know the pile is wanted; older clicks on it carry the
+			// quantity it had then, which a later, bigger pile would be cut down to.
+			pendingGroundItemPickups.removeIf(pending ->
+				pending.getKey().equals(key) && pending.getRemovedQuantity() <= 0);
 			pendingGroundItemPickups.add(new PendingGroundItemPickup(key, client.getTickCount(), trackedQuantity));
 		}
 	}
@@ -5968,17 +6011,73 @@ public class PvmToolsPlugin extends Plugin
 		return quantity;
 	}
 
-	private void addNpcDropQuantity(Tile tile, int itemId, int quantity)
+	// The player's own Drop click, followed at once by that item appearing at their feet,
+	// is the player's item coming back out of the inventory and never loot.
+	private boolean noteOwnDroppedItem(Tile tile, int itemId, int quantity)
+	{
+		Integer dropClickTick = ownDropClickTicks.get(itemId);
+		int tick = client.getTickCount();
+		if (dropClickTick == null || quantity <= 0
+			|| !isOwnDrop(tick - dropClickTick, localPlayerDistanceTo(tile.getWorldLocation())))
+		{
+			return false;
+		}
+
+		GroundItemKey key = new GroundItemKey(itemId, tile.getWorldLocation());
+		ownDroppedQuantities.merge(key, quantity, Integer::sum);
+		ownDroppedTicks.put(key, tick);
+		return true;
+	}
+
+	static boolean isOwnDrop(int ticksSinceDropClick, int distanceToItem)
+	{
+		return ticksSinceDropClick >= 0 && ticksSinceDropClick <= OWN_DROP_SPAWN_TICKS
+			&& distanceToItem >= 0 && distanceToItem <= OWN_DROP_DISTANCE;
+	}
+
+	private void trackOwnItemDrop(MenuOptionClicked event)
+	{
+		if (event.isItemOp() && event.getItemId() > 0 && event.getMenuOption() != null
+			&& "drop".equalsIgnoreCase(Text.removeTags(event.getMenuOption())))
+		{
+			ownDropClickTicks.put(event.getItemId(), client.getTickCount());
+		}
+	}
+
+	// Loot the server reports for a kill is either on the ground or goes straight to the
+	// inventory. An item that appeared next to the player this tick is the ground kind.
+	private void noteGroundSpawnNearPlayer(Tile tile, int itemId, int quantity)
+	{
+		if (quantity <= 0 || localPlayerDistanceTo(tile.getWorldLocation()) > NPC_DROP_DISTANCE)
+		{
+			return;
+		}
+
+		int tick = client.getTickCount();
+		int[] spawn = recentGroundSpawns.get(itemId);
+		if (spawn == null || spawn[0] != tick)
+		{
+			recentGroundSpawns.put(itemId, new int[]{tick, quantity});
+		}
+		else
+		{
+			spawn[1] += quantity;
+		}
+	}
+
+	private void addNpcDropQuantity(Tile tile, TileItem item, int quantity)
 	{
 		if (quantity <= 0)
 		{
 			return;
 		}
 
+		int itemId = item.getId();
 		markPvmActivity();
 		cacheItemDisplayName(itemId);
 		GroundItemKey key = new GroundItemKey(itemId, tile.getWorldLocation());
 		npcDropQuantities.merge(key, quantity, Integer::sum);
+		npcDropExpiryTicks.merge(key, dropExpiryTick(client.getTickCount(), item.getDespawnTime()), Math::max);
 		NpcDeathDropSource source = findRecentNpcDeath(tile.getWorldLocation());
 		if (source != null)
 		{
@@ -6000,6 +6099,7 @@ public class PvmToolsPlugin extends Plugin
 		Integer trackedQuantity = npcDropQuantities.get(key);
 		if (trackedQuantity == null || trackedQuantity <= 0)
 		{
+			forgetOwnDroppedItem(key, removedQuantity);
 			return;
 		}
 
@@ -6056,7 +6156,7 @@ public class PvmToolsPlugin extends Plugin
 	{
 		for (PendingGroundItemPickup pendingPickup : new ArrayList<>(pendingGroundItemPickups))
 		{
-			if (!pendingPickup.takeContainerCheck() || pendingPickup.getRemovedQuantity() <= 0)
+			if (pendingPickup.getRemovedQuantity() <= 0)
 			{
 				continue;
 			}
@@ -6065,18 +6165,83 @@ public class PvmToolsPlugin extends Plugin
 			Integer trackedQuantity = npcDropQuantities.get(key);
 			if (trackedQuantity == null || trackedQuantity <= 0)
 			{
+				pendingGroundItemPickups.remove(pendingPickup);
 				continue;
 			}
 
+			int quantity = Math.min(pendingPickup.getRemovedQuantity(), trackedQuantity);
 			// The item can leave the ground before the client has moved the player for the
 			// tick, so the closer of the two positions is the one that counts.
 			int distance = Math.min(pendingPickup.getRemovedDistance(), localPlayerDistanceTo(key.worldPoint));
-			if (isPickupReach(distance))
+			if (pendingPickup.takeContainerCheck() && isPickupReach(distance))
 			{
-				recordConfirmedGroundPickup(pendingPickup, trackedQuantity,
-					Math.min(pendingPickup.getRemovedQuantity(), trackedQuantity));
+				recordConfirmedGroundPickup(pendingPickup, trackedQuantity, quantity);
+				continue;
 			}
+
+			// Gone, and not into the player's hands: its timer ran out, or someone else took
+			// it. Left armed, it would claim the next gain of the same item from another pile.
+			decrementNpcDropQuantity(key, quantity);
+			if (trackedQuantity <= quantity)
+			{
+				clearValuableDropAlert(key);
+			}
+			pendingGroundItemPickups.remove(pendingPickup);
 		}
+	}
+
+	private void forgetOwnDroppedItem(GroundItemKey key, int removedQuantity)
+	{
+		Integer ownQuantity = ownDroppedQuantities.get(key);
+		if (ownQuantity == null)
+		{
+			return;
+		}
+		if (ownQuantity > removedQuantity)
+		{
+			ownDroppedQuantities.put(key, ownQuantity - removedQuantity);
+		}
+		else
+		{
+			ownDroppedQuantities.remove(key);
+			ownDroppedTicks.remove(key);
+		}
+	}
+
+	// A drop nobody picked up is forgotten when its own timer runs out. Without a timer
+	// it gets the longest time a drop can lie.
+	static int dropExpiryTick(int tick, int despawnTick)
+	{
+		return despawnTick > tick ? despawnTick : tick + UNTIMED_DROP_LIFETIME_TICKS;
+	}
+
+	// Teleporting away sends no despawn for what was left behind, so without this an old
+	// drop would wait for ever and turn a later item on its tile into loot.
+	private void expireUnlootedDrops(int tickCount)
+	{
+		npcDropExpiryTicks.entrySet().removeIf(entry ->
+		{
+			if (tickCount <= entry.getValue() + DESPAWN_TIMER_TOLERANCE_TICKS)
+			{
+				return false;
+			}
+			GroundItemKey key = entry.getKey();
+			npcDropQuantities.remove(key);
+			npcDropSources.remove(key);
+			clearValuableDropAlert(key);
+			return true;
+		});
+		ownDroppedTicks.entrySet().removeIf(entry ->
+		{
+			if (tickCount - entry.getValue() <= UNTIMED_DROP_LIFETIME_TICKS)
+			{
+				return false;
+			}
+			ownDroppedQuantities.remove(entry.getKey());
+			return true;
+		});
+		ownDropClickTicks.values().removeIf(clickTick -> tickCount - clickTick > OWN_DROP_SPAWN_TICKS);
+		recentGroundSpawns.values().removeIf(spawn -> tickCount - spawn[0] > OWN_DROP_SPAWN_TICKS);
 	}
 
 	// The item's own timer tells a pickup from a despawn: an item that leaves the ground
@@ -6364,7 +6529,7 @@ public class PvmToolsPlugin extends Plugin
 			}
 
 			NpcDeathDropSource source = pending.getSource();
-			pending.claim(itemId, quantity);
+			pending.claimGround(itemId, quantity);
 			if (pending.isEmpty())
 			{
 				pendingNpcLootSources.remove(i);
@@ -6502,6 +6667,7 @@ public class PvmToolsPlugin extends Plugin
 		{
 			npcDropQuantities.remove(key);
 			npcDropSources.remove(key);
+			npcDropExpiryTicks.remove(key);
 		}
 	}
 
@@ -6578,6 +6744,7 @@ public class PvmToolsPlugin extends Plugin
 		int tickCount = client.getTickCount();
 		recentNpcDeaths.removeIf(npcDeath -> tickCount - npcDeath.getTick() > NPC_DROP_TICK_WINDOW);
 		confirmPickupsWithoutInventoryGain();
+		expireUnlootedDrops(tickCount);
 		pendingGroundItemPickups.removeIf(pendingPickup -> tickCount - pendingPickup.getTick() > PENDING_PICKUP_TICK_WINDOW);
 		pendingNpcLootSources.removeIf(pending -> tickCount - pending.getTick() > PENDING_SERVER_LOOT_TICK_WINDOW);
 		pendingDirectCurrencyGains.removeIf(gain -> tickCount - gain.getTick() > DIRECT_CURRENCY_LOOT_TICK_WINDOW);
@@ -6608,6 +6775,11 @@ public class PvmToolsPlugin extends Plugin
 		pendingDirectCurrencyGains.clear();
 		npcDropQuantities.clear();
 		npcDropSources.clear();
+		npcDropExpiryTicks.clear();
+		ownDroppedQuantities.clear();
+		ownDroppedTicks.clear();
+		ownDropClickTicks.clear();
+		recentGroundSpawns.clear();
 		valuableDropAlertKeys.clear();
 		valuableDropFlashSequenceStartMillis = -1L;
 		inventoryItemCounts.clear();
@@ -8420,9 +8592,25 @@ public class PvmToolsPlugin extends Plugin
 			groundItems.put(itemId, Math.min(remaining, ground + Math.max(0, quantity)));
 		}
 
+		// What can still arrive straight in the inventory: the listed loot that was not
+		// seen on the ground.
 		private int availableQuantity(int itemId)
 		{
-			return remainingItems.getOrDefault(itemId, 0);
+			return Math.max(0, remainingItems.getOrDefault(itemId, 0) - groundItems.getOrDefault(itemId, 0));
+		}
+
+		private void claimGround(int itemId, int quantity)
+		{
+			int ground = groundItems.getOrDefault(itemId, 0) - Math.max(1, quantity);
+			if (ground > 0)
+			{
+				groundItems.put(itemId, ground);
+			}
+			else
+			{
+				groundItems.remove(itemId);
+			}
+			claim(itemId, quantity);
 		}
 
 		private boolean isEmpty()
